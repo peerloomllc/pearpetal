@@ -118,6 +118,28 @@ async function listRecords (localDb) {
   return out
 }
 
+// The record types this device appends again, once, after the device-link 0.2.0
+// update (DECISIONS 2026-11-29). Before 0.2.0 a newly linked device could
+// fast-forward past most of the log and never mirror those rows. A republish is
+// safe only for types whose mirror keeps the newest value: day and period go
+// through rowApplyDecision (newest updatedAt wins, ties go to the higher sig, and
+// a delete is a tombstone row that is listed and republished like any other), and
+// identityProfile and ownerPrefs are newest-updatedAt-wins in makeMirror. So a
+// republished row only wins on a device that holds an older copy or none, and an
+// old live row cannot undo a newer delete. That is every type listRecords returns.
+const REPUBLISH_TYPES = ['day', 'period', 'identityProfile', 'ownerPrefs']
+
+// Fire and forget: never throws, never blocks start. device-link remembers in
+// localDb that it ran for this base, so later starts return { already: true }.
+function republishOnce (dl) {
+  try {
+    if (!dl || typeof dl.republishRecordsOnce !== 'function') return Promise.resolve(null)
+    return Promise.resolve(dl.republishRecordsOnce({ types: REPUBLISH_TYPES }))
+      .then((r) => { try { require('./trace').mark('dl:republish', r || {}) } catch {} return r })
+      .catch((e) => { try { require('./trace').mark('dl:republish failed', { err: e && e.message }) } catch {} return null })
+  } catch { return Promise.resolve(null) }
+}
+
 // Lazily construct + start one device-link engine for this worklet, sharing the
 // group engine's runtime. Cached, so repeated calls (once per method dispatch)
 // return the same instance. The caller gates on DEVICE_LINK_ENABLED; this
@@ -159,6 +181,7 @@ function getDeviceLink (ctx) {
     await dl.start()
     trace.mark('dl:start end', { enabled: !!dl.isEnabled, encrypted: !!dl.isEncrypted })
     _dl = dl
+    republishOnce(dl)
     return dl
   })()
   // Never keep a failed start: the next call tries again.
@@ -179,6 +202,8 @@ module.exports = {
   makeRecords,
   makeMirror,
   listRecords,
+  REPUBLISH_TYPES,
+  republishOnce,
   getDeviceLink,
   currentDeviceLink,
   _resetForTest,

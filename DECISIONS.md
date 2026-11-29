@@ -2,6 +2,40 @@
 
 Append-only, newest on top. Per Constitution §4.
 
+## 2026-11-29 - device-link 0.2.0: no fast-forward, and every row republished once
+Tier: T3 (follows @peerloom/device-link DECISIONS 2026-11-29)
+Context: a newly linked phone could miss most of the cycle history. Autobase
+fast-forwarded it past the older part of the personal base without running apply,
+and device-link fills localDb only from apply. Measured in device-link before the
+fix: PearPetal's shape (profile plus 150 day rows) left the new device with 65 of
+152 rows. device-link 0.2.0 (peerloom-device-link PR #19, its DECISIONS
+2026-11-29) opens personal bases with `fastForward: false` and adds
+`republishRecordsOnce`.
+Choice: take 0.2.0, pin `autobase` to exactly 7.28.1 and call
+`republishRecordsOnce({ types: ['day', 'period', 'identityProfile', 'ownerPrefs'] })`
+once after `dl.start()` (`src/deviceLink.js` `republishOnce`, fire and forget). Each
+device appends every row it holds once, so a phone that already missed rows gets
+them from a device that has them. All four types are safe to republish, which is
+every type `listRecords` returns:
+- `day` and `period` go through `rowApplyDecision`: an incoming row with an older
+  `updatedAt` loses, an equal one loses unless its sig is higher, and a republish
+  sends each row unchanged with its original `updatedAt` and sig. A delete is a
+  tombstone row (`deleted: true`) kept in localDb, so it is listed and republished
+  too, and an old live row cannot undo a newer delete.
+- `identityProfile` and `ownerPrefs` keep the newest `updatedAt` in `makeMirror`.
+  `seedOwnerState` already appends both on every boot, so this adds nothing new for
+  them.
+Nothing is excluded. The device roster is device-link's own `deviceMeta` and each
+device re-seeds its own row.
+Alternatives: day and period only (leaves the profile and prefs on the per-boot
+seed, which already covers them; listing them costs two appends); no republish
+(phones that lost rows before the update would never get them back).
+Consequences: on the first start after the update every device appends its whole
+history once, about doubling the personal log. A new device downloads and applies
+the whole log. An Autobase bump needs device-link's
+`test/records-survive-fast-forward.integration.js` and this repo's
+`test/deviceLink.linkHistory.test.js` re-run first.
+
 ## 2026-10-14 - The seeder may show PearPetal's name, the person's choice
 Tier: T2
 Context: the opt-in seeder (entry below) sent no app label, so the seeder's dashboard
