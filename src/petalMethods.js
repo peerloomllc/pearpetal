@@ -1295,6 +1295,12 @@ const methods = {
     return { available: !!phrase, phrase: phrase || null }
   },
 
+  // { removed }: this device was removed on another of the person's devices.
+  'device:status': async (_args, ctx) => {
+    if (!isDeviceLinkEnabled() || !(await ps.exists(ctx))) return { removed: false }
+    return ps.deviceStatus(ctx)
+  },
+
   'device:getAll': async (_args, ctx) => {
     if (isDeviceLinkEnabled()) return ps.listDevices(ctx)
     const base = viewFor(ctx, await privateGroupId(ctx))

@@ -1215,6 +1215,8 @@ function DayEditorSheet ({ date, setDate, onSaved, onClose, onEditPeriod }) {
   const notesShared = !!notedInfo && (notedInfo.dates.includes(date) || (notedInfo.notesOn && date >= notedInfo.windowStart))
   const [removing, setRemoving] = useState(false)
   const [delErr, setDelErr] = useState('')
+  // A save that failed (e.g. this device was removed): put the chip back and say why.
+  const [saveErr, setSaveErr] = useState('')
 
   const load = useCallback(async () => {
     const r = await call('day:get', { date }).catch(() => null)
@@ -1237,18 +1239,23 @@ function DayEditorSheet ({ date, setDate, onSaved, onClose, onEditPeriod }) {
     if (!typingNote) setNotes(r?.notes || '')
   }), [date])
 
+  const save = async (patch, prev) => {
+    try { await call('day:set', { date, ...patch }); setSaveErr(''); flash() } catch (e) { if (prev) setRow(prev); setSaveErr(e.message || 'Could not save that.') }
+  }
   const setFlow = async (k) => {
     const flow = row.flow === k ? null : k
+    const prev = row
     setRow({ ...row, flow }) // Chip fires the haptic tick on tap
-    await call('day:set', { date, flow }); flash()
+    await save({ flow }, prev)
   }
   const toggleSymptom = async (s) => {
     const has = (row.symptoms || []).includes(s)
     const symptoms = has ? row.symptoms.filter((x) => x !== s) : [...(row.symptoms || []), s]
+    const prev = row
     setRow({ ...row, symptoms }) // Chip fires the haptic tick on tap
-    await call('day:set', { date, symptoms }); flash()
+    await save({ symptoms }, prev)
   }
-  const saveNotes = async () => { await call('day:set', { date, notes }); flash() }
+  const saveNotes = async () => { await save({ notes }, null) }
   const flash = () => { setSaved(true); setTimeout(() => setSaved(false), 1200); onSaved && onSaved() }
   // Switching days inside the sheet must not leave a confirm armed for the day
   // you just left, which would remove the wrong one.
@@ -1269,6 +1276,7 @@ function DayEditorSheet ({ date, setDate, onSaved, onClose, onEditPeriod }) {
     <BottomSheet onClose={onClose}>
       {(close) => (
         <>
+          {saveErr && <div style={{ color: colors.warn, fontSize: 13, textAlign: 'center' }}>{saveErr}</div>}
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm }}>
             <input type='date' value={date} max={todayIso()} onChange={(e) => setDate(e.target.value)}
               style={{ background: colors.surface.input, color: colors.text.primary, border: `1px solid ${colors.border}`, borderRadius: radius.md, padding: `6px 10px` }} />
@@ -2378,6 +2386,28 @@ function OldCopyNotice () {
   )
 }
 
+// Give this device its phone model as a name when it has none, so the
+// person's devices can be told apart (PearCare does the same, its PRs #29 and
+// #32). Done only once the list shows the name: a save made before linking goes
+// to a base the link replaces, so it is retried at most every 30 s.
+let _named = false
+let _namedSavedAt = 0
+let _namingBusy = false
+async function nameSelfOnce () {
+  if (_named || _namingBusy || Date.now() - _namedSavedAt < 30000) return
+  _namingBusy = true
+  try {
+    const list = await call('device:getAll').catch(() => null)
+    const me = Array.isArray(list) ? list.find((d) => d.self) : null
+    if (!me) return
+    if (me.named || (me.label && me.label !== 'Device')) { _named = true; return }
+    const r = await call('shell:deviceModel').catch(() => null)
+    if (!r || !r.model) return
+    await call('device:setLabel', { label: r.model })
+    _namedSavedAt = Date.now()
+  } catch {} finally { _namingBusy = false }
+}
+
 // Linked devices, as a collapsible settings card (consistent with the other
 // settings sections; keeps the Settings tab active, unlike a separate screen).
 // Shows the roster (rename your own device - it self-attests + syncs), plus the
@@ -2388,6 +2418,8 @@ function DevicesCard () {
   const [open, setOpen] = useState(false)
   const [editing, setEditing] = useState(false)
   const [name, setName] = useState('')
+  const [removing, setRemoving] = useState(null) // the device awaiting a remove confirmation
+  const [busy, setBusy] = useState(false)
   const load = useCallback(async () => {
     const list = await call('device:getAll').catch(() => [])
     list.sort((a, b) => (b.self ? 1 : 0) - (a.self ? 1 : 0)) // this device always on top
@@ -2425,7 +2457,7 @@ function DevicesCard () {
                   </button>
                 )}
                 {!d.self && (
-                  <button onClick={async () => { haptic('light'); try { await call('device:remove', { pubkey: d.pubkey }) } catch {} load() }} aria-label='Remove this device' style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 4, display: 'inline-flex', flexShrink: 0 }}>
+                  <button onClick={() => { haptic('light'); setRemoving(d) }} aria-label='Remove this device' style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 4, display: 'inline-flex', flexShrink: 0 }}>
                     <Trash size={16} color={colors.text.muted} />
                   </button>
                 )}
@@ -2443,6 +2475,20 @@ function DevicesCard () {
           <Btn kind='ghost' onClick={share} style={{ flex: 1 }}>Share</Btn>
         </div>
       </div>
+      {removing && (
+        <BottomSheet onClose={() => { if (!busy) setRemoving(null) }}>
+          {(close) => (
+            <>
+              <div style={{ fontSize: 16, fontWeight: 600, textAlign: 'center' }}>Remove {removing.label && removing.label !== 'Device' ? removing.label : 'this device'}?</div>
+              <div style={{ color: colors.text.secondary, fontSize: 13, textAlign: 'center', lineHeight: 1.5 }}>
+                It can no longer change your cycle log. It keeps what is already on it. To link it again later, clear PearPetal's data on it first.
+              </div>
+              <Btn onClick={async () => { setBusy(true); try { await call('device:remove', { pubkey: removing.pubkey }); haptic('success') } catch {} setBusy(false); close(); load() }} disabled={busy} style={{ background: colors.error, opacity: busy ? 0.6 : 1 }}>{busy ? 'Removing…' : 'Remove'}</Btn>
+              <Btn kind='ghost' onClick={close}>Keep it</Btn>
+            </>
+          )}
+        </BottomSheet>
+      )}
     </CollapsibleCard>
   )
 }
@@ -3398,6 +3444,9 @@ export default function App () {
   const [notice, setNotice] = useState('')
   const [bootError, setBootError] = useState('')
   const [donateReminder, setDonateReminder] = useState(false)
+  // Removed on another of the person's devices (device:status), shown on the
+  // main screen so a removed device does not look like it still saves.
+  const [removedHere, setRemovedHere] = useState(false)
   const [periodSheet, setPeriodSheet] = useState(false)
   const [daySheet, setDaySheet] = useState(false)
   const dayToPeriod = useRef(false) // day sheet -> period sheet handoff, run on the day sheet's close
@@ -3561,6 +3610,19 @@ export default function App () {
     return () => { done = true }
   }, [mode])
 
+  // Own devices: name this one after its model, and notice if it was removed.
+  useEffect(() => {
+    if (mode !== 'owner') return undefined
+    const tick = () => {
+      nameSelfOnce()
+      call('device:status').then((r) => setRemovedHere(!!r?.removed)).catch(() => {})
+    }
+    const first = setTimeout(tick, 4000)
+    const iv = setInterval(tick, 30000)
+    const off = on('group:updated', tick)
+    return () => { clearTimeout(first); clearInterval(iv); off() }
+  }, [mode])
+
   let content
   // Before everything else: there is nothing left to render from.
   if (erased) content = <ErasedScreen filesGone={erased.filesGone} />
@@ -3580,6 +3642,11 @@ export default function App () {
   else if (screen === 'history') content = <CycleHistory onClose={() => setScreen('main')} onEditPeriods={() => { setSettingsAnchor('periods'); setScreen('settings') }} />
   else content = (
     <div style={{ maxWidth: 460, margin: '0 auto', padding: spacing.xl, paddingTop: screenPadTop, display: 'flex', flexDirection: 'column', gap: spacing.lg }}>
+      {removedHere && (
+        <div style={{ ...card, color: colors.warn, fontSize: 14, textAlign: 'center', lineHeight: 1.5 }}>
+          This device was removed from your PearPetal on another device, so it cannot save anything. Use your other device.
+        </div>
+      )}
       {pred?.pregnancy?.active ? (
         <PregnancyView preg={pred.pregnancy} flower={flower} onSettings={() => setScreen('settings')} />
       ) : (
