@@ -643,6 +643,15 @@ export default function Shell () {
           // lightning: address if one is installed, else show the wallet sheet).
           try { const can = await Linking.canOpenURL(String(args?.url ?? '')); return reply(id, { can: !!can }) } catch { return reply(id, { can: false }) }
         }
+        // A plain name for this device, used when the person has not named it
+        // (Settings > Your devices): the model on Android, iPhone or iPad on iOS.
+        case 'shell:deviceModel': {
+          const k: any = (Platform as any).constants || {}
+          const android = [k.Manufacturer, k.Model].filter(Boolean).join(' ').trim()
+          const ios = (Platform as any).isPad ? 'iPad' : 'iPhone'
+          const model = Platform.OS === 'android' ? (android || 'Android phone') : ios
+          return reply(id, { model: model.charAt(0).toUpperCase() + model.slice(1) })
+        }
         case 'shell:haptic': {
           const k = args?.kind
           try {

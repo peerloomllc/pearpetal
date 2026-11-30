@@ -110,6 +110,8 @@ async function put (ctx, key, value) {
   const type = typeForKey(key)
   if (!type) throw new Error('privateStore.put: unsupported key ' + key)
   const dl = await getDeviceLink(ctx)
+  // A removed device can no longer write; say so instead of dropping the save.
+  if (!dl.isWritable() && (await deviceStatus(ctx)).removed) throw new Error(REMOVED_MESSAGE)
   const signed = signRow(ctx, value)
   await dl.personalBase.append({ op: 'put', type, key, value: signed })
   return signed
@@ -139,7 +141,22 @@ function createReadStream (ctx, range) {
 async function listDevices (ctx) {
   const dl = await getDeviceLink(ctx)
   const rows = await dl.listLinkedDevices()
-  return rows.map((r) => ({ pubkey: r.writerKey, label: r.nickname || 'Device', self: !!r.self }))
+  return rows.map((r) => ({ pubkey: r.writerKey, label: r.nickname || 'Device', named: !!r.nickname, self: !!r.self }))
+}
+
+// Was this device removed from the person's own devices on another device?
+// device-link revokes a removed device's writer key, so it stops being writable.
+// A device that is still linking is not writable yet either, so "removed" needs
+// it to have been writable once (noted here the first time it is).
+const EVER_WRITABLE = 'local:everWritable'
+async function deviceStatus (ctx) {
+  const dl = await getDeviceLink(ctx)
+  if (!dl.personalBase) return { removed: false }
+  if (dl.isWritable()) {
+    if (!(await ctx.localDb.get(EVER_WRITABLE).catch(() => null))) await ctx.localDb.put(EVER_WRITABLE, { at: Date.now() })
+    return { removed: false }
+  }
+  return { removed: !!(await ctx.localDb.get(EVER_WRITABLE).catch(() => null)) }
 }
 
 async function setDeviceLabel (ctx, label) {
@@ -186,7 +203,11 @@ async function removeDevice (ctx, writerKey) {
   await dl.removeDevice(writerKey)
 }
 
+const REMOVED_MESSAGE = 'This device was removed from your PearPetal on another device, so it cannot save anything. Use your other device.'
+
 module.exports = {
+  deviceStatus,
+  REMOVED_MESSAGE,
   typeForKey,
   parsePairUrl,
   exists,
