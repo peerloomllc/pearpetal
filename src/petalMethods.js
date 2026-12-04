@@ -1073,6 +1073,10 @@ const methods = {
       // and every connection relays from the first attempt.
       randomizedNat: !!dht?.randomized,
       policy: relay.relayStats(),
+      // Dials this phone sent through the relay, and the newest direct dial that
+      // failed ({ code, at }, or null). The code is what a field report needs.
+      relayDials: relay.relayDialCount(),
+      lastDirectFailure: relay.lastDirectFailure(),
       relaying: clone(dht?.stats?.relaying),
       punches: clone(dht?.stats?.punches),
       connections: swarm?.connections?.size ?? 0,

@@ -52,6 +52,8 @@ function personalId (base) { return PERSONAL + b4a.toString(base.key, 'hex') }
 function getSeeding (engine) {
   let s = instances.get(engine)
   if (!s) {
+    // The swarm's DHT is already wrapped (relay.js createRelaySwarm), and wrapping
+    // a wrapper hands back the same one, so seeder dials get exactly one.
     const wrapped = new WeakMap()
     const dhtOf = (dht) => { if (!wrapped.has(dht)) wrapped.set(dht, relayingDht(dht)); return wrapped.get(dht) }
     s = createSeeding({

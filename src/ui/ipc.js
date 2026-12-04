@@ -254,6 +254,8 @@ const mockMethods = {
     useRelay: mock.network.useRelay !== false, relayConfigured: true, randomizedNat: false,
     policy: { dials: 4, direct: 3, offered: 1, suppressed: 0 },
     relaying: { attempts: 1, successes: 1, aborts: 0 },
+    relayDials: 1,
+    lastDirectFailure: { code: 'HOLEPUNCH_PROBE_TIMEOUT', at: Date.now() },
     punches: { consistent: 2, random: 0, open: 1 },
     connections: 1,
     connects: { client: { opened: 3, closed: 2, attempted: 4 }, server: { opened: 1, closed: 0 } },
