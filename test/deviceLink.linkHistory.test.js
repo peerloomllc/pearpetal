@@ -182,7 +182,7 @@ test('a device linked to a long cycle history gets every day and period row, the
 })
 
 test('republishOnce asks for exactly the types whose mirror keeps the newest value', async () => {
-  assert.deepEqual(REPUBLISH_TYPES, ['day', 'period', 'identityProfile', 'ownerPrefs'])
+  assert.deepEqual(REPUBLISH_TYPES, ['day', 'period', 'identityProfile', 'ownerPrefs', 'shareOut', 'shareIn'])
   // They are every type listRecords returns and every type the app registers.
   assert.deepEqual([...REPUBLISH_TYPES].sort(), [...Object.keys(makeRecords()), 'identityProfile'].sort())
   let seen = null

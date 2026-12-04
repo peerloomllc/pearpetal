@@ -781,6 +781,7 @@ function Sharing ({ onClose, onOpenPartner }) {
                   <div style={{ minWidth: 0, flex: 1 }}>
                     <div style={{ color: colors.text.primary, fontWeight: 500, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden', wordBreak: 'break-word' }}>{title}</div>
                     <div style={{ color: colors.text.muted, fontSize: 12, textTransform: 'capitalize', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.scope} · shared {sharedOn(s.createdAt)}</div>
+                    {s.madeHere === false && <div style={{ color: colors.text.muted, fontSize: 12 }}>Made on your other phone</div>}
                   </div>
                   <div style={{ display: 'flex', gap: spacing.xs, flexShrink: 0 }}>
                     <IconBtn label='Show QR' onClick={() => setQrFor(s.groupId)} active={on}><QrCode size={18} weight={on ? 'fill' : 'regular'} /></IconBtn>
@@ -794,10 +795,12 @@ function Sharing ({ onClose, onOpenPartner }) {
                   <div style={{ display: 'flex', alignItems: 'center', gap: spacing.md, borderTop: `1px solid ${colors.divider}`, paddingTop: spacing.sm }}>
                     <div style={{ minWidth: 0, flex: 1 }}>
                       <div style={{ color: colors.text.primary, fontSize: 13 }}>Your written notes</div>
-                      <div style={{ color: colors.text.muted, fontSize: 12, marginTop: 2 }}>{s.notes ? 'They can read the notes you write on a day' : 'Kept to your own devices'}</div>
+                      <div style={{ color: colors.text.muted, fontSize: 12, marginTop: 2 }}>{s.notes ? 'They can read the notes you write on a day' : 'Kept to your own devices'}{s.madeHere === false ? '. Change this on your other phone.' : ''}</div>
                     </div>
-                    <Toggle on={!!s.notes} label='Share my written notes with this person'
-                      onClick={() => { haptic('light'); if (s.notes) setNotes(s.groupId, false); else setNotesFor(s) }} />
+                    {s.madeHere !== false && (
+                      <Toggle on={!!s.notes} label='Share my written notes with this person'
+                        onClick={() => { haptic('light'); if (s.notes) setNotes(s.groupId, false); else setNotesFor(s) }} />
+                    )}
                   </div>
                 )}
               </div>
@@ -833,6 +836,7 @@ function Sharing ({ onClose, onOpenPartner }) {
                 <div style={{ minWidth: 0, flex: 1 }}>
                   <div style={{ color: colors.text.secondary, fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{who}</div>
                   <div style={{ color: colors.text.muted, fontSize: 12 }}>Ended{s.revokedAt ? ` ${sharedOn(s.revokedAt)}` : ''} · no longer updating</div>
+                  {s.madeHere === false && !s.endedForThem && <div style={{ color: colors.text.muted, fontSize: 12 }}>Ends for them when your other phone next connects</div>}
                 </div>
                 <IconBtn label='Remove permanently' onClick={() => remove(s.groupId)} disabled={busyRevoke === s.groupId} color={colors.error}><Trash size={18} /></IconBtn>
               </div>
@@ -2095,7 +2099,8 @@ function SeederCard () {
   const [pending, setPending] = useState({}) // groupId -> the switch's new state
   const load = useCallback(async () => {
     try { setList(await call('seeder:list')) } catch {}
-    try { setShares(((await call('share:list')) || []).filter((sh) => !sh.revoked)) } catch {}
+    // A share made on another of this person's devices is changed there.
+    try { setShares(((await call('share:list')) || []).filter((sh) => !sh.revoked && sh.madeHere !== false)) } catch {}
   }, [])
   useEffect(() => { if (open) load() }, [open, load])
   useEffect(() => on('group:updated', () => { if (open) load() }), [open, load])
@@ -2486,6 +2491,9 @@ function DevicesCard () {
               <div style={{ fontSize: 16, fontWeight: 600, textAlign: 'center' }}>Remove {removing.label && removing.label !== 'Device' ? removing.label : 'this device'}?</div>
               <div style={{ color: colors.text.secondary, fontSize: 13, textAlign: 'center', lineHeight: 1.5 }}>
                 It can no longer change your cycle log. It keeps what is already on it. To link it again later, clear PearPetal's data on it first.
+              </div>
+              <div style={{ color: colors.text.secondary, fontSize: 13, textAlign: 'center', lineHeight: 1.5 }}>
+                If you share your cycle with a partner, it can still see those updates until you end the share. Ending is in Sharing.
               </div>
               <Btn onClick={async () => { setBusy(true); try { await call('device:remove', { pubkey: removing.pubkey }); haptic('success') } catch {} setBusy(false); close(); load() }} disabled={busy} style={{ background: colors.error, opacity: busy ? 0.6 : 1 }}>{busy ? 'Removing…' : 'Remove'}</Btn>
               <Btn kind='ghost' onClick={close}>Keep it</Btn>

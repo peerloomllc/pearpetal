@@ -19,6 +19,7 @@ const { applyPetalOp } = require('../src/petalWire')
 const petalMethods = require('../src/petalMethods')
 const { mintAddWriter, authorizeWriter } = require('../src/admission')
 const { _setDeviceLinkEnabledForTest } = require('../src/deviceLink')
+const { todayIso: iso0 } = require('../src/prediction')
 
 const _tmpDirs = []
 function tmpDir () {
@@ -293,11 +294,19 @@ test('the partner screen reports the connection, and a new day re-sends', async 
   await new Promise((r) => setTimeout(r, 1500))
   assert.equal((await V.call('partner:view', { groupId })).asOf, first.asOf)
 
-  // Pretend she last sent yesterday: the next open re-sends.
+  // Pretend she last sent yesterday: the next open re-sends, but a row whose
+  // content is the same is not written again (proposals/2026-12-04-partner-
+  // shares-follow-your-devices.md, Part 1 item 6). On a real new day the day
+  // count has changed, so the phase row is written.
   await O.engine.localDb.put('shares:projectedDay', '2000-01-01')
   await new Promise((r) => setTimeout(r, 20))
   await O.call('cycle:prediction')
-  await waitFor('the re-sent phase reaches the viewer', async () => (await V.call('partner:view', { groupId })).asOf > first.asOf)
+  await new Promise((r) => setTimeout(r, 1500))
+  assert.equal((await O.engine.localDb.get('shares:projectedDay')).value, iso0(), 'the re-send ran')
+  assert.equal((await V.call('partner:view', { groupId })).asOf, first.asOf)
+  // A change to what she shares is written and reaches the viewer.
+  await O.call('period:log', { start: iso0() })
+  await waitFor('the changed phase reaches the viewer', async () => (await V.call('partner:view', { groupId })).asOf > first.asOf)
 
   // Both connection actions run against a live swarm without breaking it.
   assert.deepEqual(await V.call('sync:now'), { ok: true })
