@@ -1,6 +1,6 @@
 # Partner shares reach all your devices
 
-**Status**: Proposed, awaiting Tim's approval.
+**Status**: Part 1 approved 2026-12-04 by Tim. Part 2 not yet approved; needs its own review.
 
 **Goal**: A share made on one of a person's phones shows on her other linked phones,
 keeps the partner up to date whichever phone she logs on and ends on every phone
@@ -40,6 +40,8 @@ still moves keys, so it gets the T3 review too.
 
 ## Part 1: every device knows about the share (read-only on the others)
 
+Approved 2026-12-04 by Tim.
+
 1. Two new device-link record types, registered in `makeRecords`
    (`src/deviceLink.js:63`), signed with the core identity like `day`:
    - `shareOut:{groupId}`: `{ groupId, groupKey, encryptionKey, bootstrap, name,
@@ -78,6 +80,8 @@ still moves keys, so it gets the T3 review too.
    new types, so a move onto an encrypted base carries them.
 
 ## Part 2: any of your devices can update the projection
+
+Not yet approved; needs its own review.
 
 10. `share:meta` gains `owners`: the core keys of the person's devices.
     `ownerPubkey` stays the creator, for older builds. New `rowSharedDecision`:
@@ -172,3 +176,12 @@ Mac Mini.
    would disagree on the writer set and fork the base.
 5. When an own device is removed, offer to end and remake each share? Recommend a
    note on the removal screen, no automatic action.
+
+## Decided (Tim, 2026-12-04)
+
+1. Part 1 ships alone first. Part 2 waits for its own review.
+2. The partner side is part of Part 1.
+3. Shares stay per phone until the private log is encrypted.
+4. Part 2: no second phone admits partners. Reviewed again with Part 2.
+5. Removing an own device shows a note on the removal screen. Nothing is ended
+   or remade automatically.
