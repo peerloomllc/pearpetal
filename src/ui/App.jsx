@@ -19,6 +19,7 @@ import { projectCalendar } from '../prediction.js'
 import PetalDial, { PregnancyDial, FlowerThumb, ThemeContext, isoDiff, addDaysIso } from './PetalDial.jsx'
 import { FLOWER_KEYS, flowerLabel } from './flowers.js'
 import { shareCardExtras } from './shareCard.js'
+import { rebootAfterPaired } from './pairedReboot.js'
 import { SCREENSHOT_SCENE, SCREENSHOT_ROUTE } from './screenshot-fixtures.js'
 
 const FLOWS = [
@@ -3640,6 +3641,10 @@ export default function App () {
       haptic('success'); await boot()
     } catch (e) { setNotice(e?.message || 'Could not open that invite.') }
   }), [boot])
+  // A deep link can swap in a fresh WebView while link:join is still running, so
+  // the reply above may never arrive. Re-boot when the worklet reports the pair
+  // instead (see pairedReboot.js).
+  useEffect(() => on('paired', (data) => { if (rebootAfterPaired(mode, data)) boot() }), [mode, boot])
   useEffect(() => { if (!notice) return undefined; const t = setTimeout(() => setNotice(''), 5000); return () => clearTimeout(t) }, [notice])
 
   // Two-week donation nudge: once the owner is set up, check the device-local due
