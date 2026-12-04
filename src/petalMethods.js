@@ -1908,6 +1908,22 @@ const methods = {
     return { ok: true, revoked: true, pending: !!m.linked, sentToOtherDevices: !!row }
   },
 
+  // End a share made on another of this person's devices and make a new one
+  // here with the same scope and notes setting, so this device becomes the one
+  // that sends updates. A thin wrapper over share:create and share:revoke: the
+  // partner needs the new link, and the old share ends for them the way any
+  // share ended on a device that did not make it does. The new share is made
+  // first, so a failure leaves the old one running.
+  'share:remake': async ({ groupId }, ctx) => {
+    const m = (await membershipsByKind(ctx, 'shared-out')).find((x) => x.groupId === groupId)
+    if (!m) throw new Error('share not found')
+    if (!m.linked) throw new Error('this share was made on this device')
+    const scope = m.scope || 'phase'
+    const made = await methods['share:create']({ scope, notes: scope === 'full' && !!m.notes }, ctx)
+    await methods['share:revoke']({ groupId }, ctx)
+    return { ...made, ended: groupId }
+  },
+
   // Remove a share PERMANENTLY: stop announcing/serving that base and forget it
   // locally (the pre-soft-close revoke behaviour). Use after a share has ended to
   // clean up the lingering base - accepts that a partner who never reconnected will

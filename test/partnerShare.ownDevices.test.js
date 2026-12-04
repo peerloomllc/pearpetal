@@ -89,6 +89,48 @@ test('a share made on one phone is listed on the other, a day logged there reach
   assert.equal(await shareOf(B, groupId), null)
 })
 
+test('ending and remaking a share on the phone that did not make it moves the updates to that phone', async (t) => {
+  const { A, B, P } = await setup(t, ['A', 'B', 'P'])
+  await linkPair(A, B)
+  await A.call('period:log', { start: iso(6 * DAY) })
+  const old = await A.call('share:create', { scope: 'full', notes: true })
+  await P.call('partner:join', { inviteKey: old.inviteKey })
+  await waitFor('the partner sees the phase', async () => !!(await P.call('partner:view', { groupId: old.groupId })).phase)
+  await waitFor('B lists the share', async () => !!(await shareOf(B, old.groupId)))
+
+  // A phone that made the share cannot remake it.
+  await assert.rejects(A.call('share:remake', { groupId: old.groupId }), /made on this device/)
+
+  const made = await B.call('share:remake', { groupId: old.groupId })
+  assert.equal(made.ended, old.groupId)
+  assert.equal(made.scope, 'full')
+  assert.equal(made.notes, true)
+  assert.notEqual(made.groupId, old.groupId)
+  assert.equal(typeof made.inviteKey, 'string')
+
+  // B made the new share; A lists it as made on the other phone.
+  const onB = await shareOf(B, made.groupId)
+  assert.equal(onB.madeHere, true)
+  assert.equal(onB.scope, 'full')
+  assert.equal(onB.notes, true)
+  assert.equal((await shareOf(B, old.groupId)).revoked, true)
+  await waitFor('A lists the new share', async () => !!(await shareOf(A, made.groupId)))
+  assert.equal((await shareOf(A, made.groupId)).madeHere, false)
+
+  // The old share ends for the partner (A writes the tombstone, as for any end).
+  await waitFor('the partner sees the old share ended', async () => (await P.call('partner:view', { groupId: old.groupId })).revoked === true, 90000)
+
+  // With A gone, B alone sends a day it logs to the partner on the new link.
+  await A.stop()
+  await P.call('partner:join', { inviteKey: made.inviteKey })
+  const date = iso(DAY)
+  await B.call('day:set', { date, symptoms: ['cramps'] })
+  await waitFor('the partner sees the day B logged on the new share', async () => {
+    const v = await P.call('partner:view', { groupId: made.groupId })
+    return v.summary.some((d) => d.date === date && d.symptomTags.includes('cramps'))
+  }, 90000)
+})
+
 test('a share followed on one of the partner\'s phones opens on the other, and leaving on one leaves on both', async (t) => {
   const { A, P, P2 } = await setup(t, ['A', 'P', 'P2'])
   await A.call('cycle:create', {})
