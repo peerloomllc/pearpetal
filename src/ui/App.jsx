@@ -18,6 +18,7 @@ import { colors, spacing, radius, MONO, applyThemePref, loadThemePref, resolveTh
 import { projectCalendar } from '../prediction.js'
 import PetalDial, { PregnancyDial, FlowerThumb, ThemeContext, isoDiff, addDaysIso } from './PetalDial.jsx'
 import { FLOWER_KEYS, flowerLabel } from './flowers.js'
+import { shareCardExtras } from './shareCard.js'
 import { SCREENSHOT_SCENE, SCREENSHOT_ROUTE } from './screenshot-fixtures.js'
 
 const FLOWS = [
@@ -692,6 +693,7 @@ function Sharing ({ onClose, onOpenPartner }) {
   // Full share the person then narrowed.
   const [withNotes, setWithNotes] = useState(false)
   const [notesFor, setNotesFor] = useState(null) // the existing share being switched ON
+  const [remakeFor, setRemakeFor] = useState(null) // a share made on the other phone, being remade here
   const [shares, setShares] = useState([])
   const [partners, setPartners] = useState([])
   const [err, setErr] = useState('')
@@ -720,6 +722,14 @@ function Sharing ({ onClose, onOpenPartner }) {
   const setNotes = async (groupId, on) => {
     setErr('')
     try { await call('share:setNotes', { groupId, notes: on }); haptic(on ? 'success' : 'warn'); setNotesFor(null); await load() } catch (e) { setErr(e.message) }
+  }
+  // End a share made on the other phone and make it again here (share:remake),
+  // then show the new share the way Create does.
+  const remake = async (groupId) => {
+    if (busyRevoke) return
+    setErr('')
+    setBusyRevoke(groupId)
+    try { await call('share:remake', { groupId }); haptic('success'); setRemakeFor(null); await load() } catch (e) { setErr(e.message) } finally { setBusyRevoke(null) }
   }
   const remove = async (groupId) => {
     if (busyRevoke) return
@@ -772,6 +782,7 @@ function Sharing ({ onClose, onOpenPartner }) {
             const named = joiners.map((j) => j.name).filter(Boolean)
             const title = shareTitle(s)
             const on = qrFor === s.groupId
+            const extras = shareCardExtras(s)
             return (
               <div key={s.groupId} style={{ ...card, padding: spacing.md, display: 'flex', flexDirection: 'column', gap: spacing.sm }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: spacing.md }}>
@@ -803,6 +814,12 @@ function Sharing ({ onClose, onOpenPartner }) {
                     )}
                   </div>
                 )}
+                {extras.updatesLine && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: spacing.sm, borderTop: `1px solid ${colors.divider}`, paddingTop: spacing.sm }}>
+                    <div style={{ color: colors.text.muted, fontSize: 12, textAlign: 'center' }}>{extras.updatesLine}</div>
+                    {extras.canRemake && <Btn kind='ghost' onClick={() => setRemakeFor(s)} disabled={busyRevoke === s.groupId}>End and remake on this phone</Btn>}
+                  </div>
+                )}
               </div>
             )
           })}
@@ -819,6 +836,21 @@ function Sharing ({ onClose, onOpenPartner }) {
               </div>
               <Btn onClick={async () => { await setNotes(notesFor.groupId, true); close() }}>Share my notes</Btn>
               <Btn kind='ghost' onClick={close}>Keep them private</Btn>
+            </>
+          )}
+        </BottomSheet>
+      )}
+
+      {remakeFor && (
+        <BottomSheet onClose={() => setRemakeFor(null)}>
+          {(close) => (
+            <>
+              <div style={{ fontSize: 16, fontWeight: 600, textAlign: 'center' }}>Remake this share on this phone?</div>
+              <div style={{ color: colors.text.secondary, fontSize: 13, textAlign: 'center', lineHeight: 1.5 }}>
+                The old share ends for them, and they will need the new link to keep seeing your cycle. The new share has the same settings and this phone sends its updates.
+              </div>
+              <Btn onClick={async () => { await remake(remakeFor.groupId); close() }}>End and remake</Btn>
+              <Btn kind='ghost' onClick={close}>Keep the old share</Btn>
             </>
           )}
         </BottomSheet>

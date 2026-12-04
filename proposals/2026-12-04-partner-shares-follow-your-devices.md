@@ -1,6 +1,6 @@
 # Partner shares reach all your devices
 
-**Status**: Part 1 approved 2026-12-04 by Tim. Part 2 not yet approved; needs its own review.
+**Status**: Part 1 approved 2026-12-04 by Tim and merged (PR #189). Part 2: Parked 2026-12-04.
 
 **Goal**: A share made on one of a person's phones shows on her other linked phones,
 keeps the partner up to date whichever phone she logs on and ends on every phone
@@ -81,7 +81,7 @@ Approved 2026-12-04 by Tim.
 
 ## Part 2: any of your devices can update the projection
 
-Not yet approved; needs its own review.
+Parked 2026-12-04. See "Parked (Tim, 2026-12-04)" below.
 
 10. `share:meta` gains `owners`: the core keys of the person's devices.
     `ownerPubkey` stays the creator, for older builds. New `rowSharedDecision`:
@@ -195,3 +195,28 @@ Mac Mini.
   device that joined. Leaving stays final for the person's other devices.
 - `share:skip-basis` is a Part 2 mark. Part 1 adds `share:row`, `share:mount`,
   `share:close`, `share:ended elsewhere` and `share:skip-same`.
+
+## Parked (Tim, 2026-12-04)
+
+Part 2 is parked. An independent review found holes in how two phones order their
+writes and in what a stolen phone could do. The four blockers:
+
+1. Basis only checked on write: a phone skips a stale row when it writes, but the
+   apply rule never checks `basis`, so an older row can still win on `updatedAt`.
+2. Clock-based basis: `basis` is a wall-clock `updatedAt`, so a phone with a fast
+   clock wins over newer log data.
+3. Forged basis: any owner phone can sign any `basis`, so a stolen phone can claim
+   the newest basis and block the real phones' rows.
+4. Creator phone cannot be removed: `ownerPubkey` is fixed and only it admits
+   writers, so a lost or stolen creating phone stays an owner for the life of the
+   share.
+
+A cheap fix replaces it. A phone that did not make a share says "Updates go out
+when your other phone is online." and offers "End and remake on this phone". That
+ends the old share (the Part 1 end path) and makes a new one on this phone with the
+same scope and notes setting, so this phone sends the updates. The partner needs
+the new link. No wire change.
+
+If Part 2 is ever revisited, start from a simpler design: the person's phones
+coordinate through the encrypted personal base, and when the phone sending updates
+has been silent for a while, another phone takes over.
