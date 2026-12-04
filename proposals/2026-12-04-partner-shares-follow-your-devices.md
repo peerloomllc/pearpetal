@@ -185,3 +185,13 @@ Mac Mini.
 4. Part 2: no second phone admits partners. Reviewed again with Part 2.
 5. Removing an own device shows a note on the removal screen. Nothing is ended
    or remade automatically.
+
+## Found while building Part 1
+
+- Changing a share's notes or seeder switch works only on the device that made
+  it. The others show the setting and say to change it there. Their rows still
+  carry the current values.
+- Joining again with the same link after leaving keeps that share on the one
+  device that joined. Leaving stays final for the person's other devices.
+- `share:skip-basis` is a Part 2 mark. Part 1 adds `share:row`, `share:mount`,
+  `share:close`, `share:ended elsewhere` and `share:skip-same`.

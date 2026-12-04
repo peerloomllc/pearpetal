@@ -51,6 +51,13 @@ summary, settings, devices, sharing, partner view).
 - Slice 4: JSON export/import (`export:data` / `import:data`) - plain-file backup
   + recovery/migration, shell-mediated (share sheet / document picker) with a
   browser fallback. No encryption wrapper, no cloud.
+- Partner shares follow the person's linked devices (Part 1 of
+  `proposals/2026-12-04-partner-shares-follow-your-devices.md`): signed
+  `shareOut:`/`shareIn:` rows in the encrypted personal base (`src/shareRows.js`),
+  mounted read only on the other devices by `src/shareSync.js`. Only the device
+  that made a share writes its projection. Multi-device test:
+  `test/partnerShare.ownDevices.test.js` (one process per phone,
+  `test/fixtures/petalPeer.js`).
 All core slices (1-6) done. Wire protocol v1 in
 `proposals/2026-07-06-wire-protocol.md` (T3, amended for date-keyed day rows).
 Remaining is polish + real two-device hardware verification. See `TODO.md`.

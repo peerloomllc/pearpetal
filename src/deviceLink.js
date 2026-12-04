@@ -22,6 +22,7 @@ const b4a = require('b4a')
 const { createDeviceLink } = require('@peerloom/device-link/personal')
 const { verifyValue } = require('@peerloom/core/records')
 const { rowApplyDecision } = require('./petalWire')
+const shareRows = require('./shareRows')
 
 // PearPetal's own device-pair channel + link scheme (per-app, per the proposal's
 // decision to keep pairing ids app-scoped). The pair URL device-link mints is
@@ -69,6 +70,12 @@ function makeRecords () {
     // writer-bounded to the owner. Never projected to partners (that path is
     // separate, in petalMethods).
     ownerPrefs: {},
+    // Partner shares this person made or follows, so every linked device opens
+    // them (src/shareRows.js, proposals/2026-12-04-partner-shares-follow-your-
+    // devices.md). Signed like day rows. An older build has no entry for these
+    // types, and device-link skips a type it does not know.
+    shareOut: { validate: (v) => verifyValue(v) },
+    shareIn: { validate: (v) => verifyValue(v) },
   }
 }
 
@@ -97,6 +104,12 @@ function makeMirror (localDb) {
       if (!cur || (value.updatedAt || 0) >= (cur.updatedAt || 0)) await localDb.put('prefs', value).catch(() => {})
       return
     }
+    if (shareRows.TYPES.includes(type)) {
+      if (!value) return // never deleted: an ending is a row
+      const existing = (await localDb.get(key).catch(() => null))?.value
+      if (shareRows.shareRowDecision(type, key, value, existing) === 'accept') await localDb.put(key, value).catch(() => {})
+      return
+    }
     if (value == null) { await localDb.del(key).catch(() => {}); return }
     const existing = (await localDb.get(key).catch(() => null))?.value
     if (rowApplyDecision(key, value, existing) === 'accept') await localDb.put(key, value).catch(() => {})
@@ -106,7 +119,7 @@ function makeMirror (localDb) {
 // Every personal-base record this device holds, as device-link record ops.
 async function listRecords (localDb) {
   const out = []
-  for (const type of ['day', 'period']) {
+  for (const type of ['day', 'period', ...shareRows.TYPES]) {
     for await (const { key, value } of localDb.createReadStream({ gt: type + ':', lt: type + ':~' })) {
       if (value) out.push({ type, key, value })
     }
@@ -127,7 +140,7 @@ async function listRecords (localDb) {
 // identityProfile and ownerPrefs are newest-updatedAt-wins in makeMirror. So a
 // republished row only wins on a device that holds an older copy or none, and an
 // old live row cannot undo a newer delete. That is every type listRecords returns.
-const REPUBLISH_TYPES = ['day', 'period', 'identityProfile', 'ownerPrefs']
+const REPUBLISH_TYPES = ['day', 'period', 'identityProfile', 'ownerPrefs', ...shareRows.TYPES]
 
 // Fire and forget: never throws, never blocks start. device-link remembers in
 // localDb that it ran for this base, so later starts return { already: true }.
@@ -144,6 +157,17 @@ function republishOnce (dl) {
 // group engine's runtime. Cached, so repeated calls (once per method dispatch)
 // return the same instance. The caller gates on DEVICE_LINK_ENABLED; this
 // factory itself is flag-agnostic so tests can drive it directly.
+// Called with the method context whenever the personal base changes and once
+// after it starts (src/shareSync.js mounts shares and re-sends the projection).
+let _onPersonalUpdated = null
+function onPersonalUpdated (fn) { _onPersonalUpdated = fn }
+function firePersonalUpdated (ctx) { try { if (_onPersonalUpdated) _onPersonalUpdated(ctx) } catch {} }
+
+// Tests only: found a personal base without encryption, the shape a user who has
+// not moved onto an encrypted base yet still has.
+let _encryptNewBases = true
+function _setEncryptNewBasesForTest (v) { _encryptNewBases = !!v }
+
 let _dlPromise = null
 let _dl = null // the started instance, for callers that must not start it
 function getDeviceLink (ctx) {
@@ -167,12 +191,14 @@ function getDeviceLink (ctx) {
       listRecords: () => listRecords(ctx.localDb),
       channel: PAIR_CHANNEL,
       platform: '',
+      encryptNewBases: _encryptNewBases,
       onEvent: (event, data) => {
         try {
           ctx.emit(event, data)
           // Drive the UI's on-demand refresh when the personal base changes (a
           // replicated remote edit) or the linked-device roster changes.
           if (event === 'personalUpdated' || event === 'linkedDevicesChanged') ctx.emit('group:updated', { personal: true })
+          if (event === 'personalUpdated') firePersonalUpdated(ctx)
         } catch {}
       },
     })
@@ -182,6 +208,7 @@ function getDeviceLink (ctx) {
     trace.mark('dl:start end', { enabled: !!dl.isEnabled, encrypted: !!dl.isEncrypted })
     _dl = dl
     republishOnce(dl)
+    setTimeout(() => firePersonalUpdated(ctx), 0)
     return dl
   })()
   // Never keep a failed start: the next call tries again.
@@ -206,6 +233,8 @@ module.exports = {
   republishOnce,
   getDeviceLink,
   currentDeviceLink,
+  onPersonalUpdated,
+  _setEncryptNewBasesForTest,
   _resetForTest,
   _setDeviceLinkEnabledForTest,
 }

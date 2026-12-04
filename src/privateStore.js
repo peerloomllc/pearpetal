@@ -196,6 +196,25 @@ async function putPrefs (ctx, value) {
   return true
 }
 
+// --- partner share rows (src/shareRows.js) ---------------------------------
+
+// Share rows hold share keys, so they go only into an encrypted personal base
+// (proposals/2026-12-04-partner-shares-follow-your-devices.md, decision 3).
+async function canWriteShareRows (ctx) {
+  const dl = await getDeviceLink(ctx)
+  return !!(dl.personalBase && dl.isEncrypted && dl.personalBase.writable)
+}
+
+// Sign + append one share row. Returns the signed row, or null when this
+// device may not write share rows (unencrypted base, not writable).
+async function putShareRow (ctx, type, key, value) {
+  if (!(await canWriteShareRows(ctx))) return null
+  const dl = await getDeviceLink(ctx)
+  const signed = signRow(ctx, value)
+  await dl.personalBase.append({ op: 'put', type, key, value: signed })
+  return signed
+}
+
 // Remove a linked device from the roster (device-link's cosmetic deviceMeta del;
 // the roster hides it - a full unpair/writer-block is a later concern).
 async function removeDevice (ctx, writerKey) {
@@ -225,4 +244,6 @@ module.exports = {
   putProfile,
   putPrefs,
   removeDevice,
+  canWriteShareRows,
+  putShareRow,
 }
