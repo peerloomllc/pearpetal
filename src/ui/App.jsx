@@ -2211,7 +2211,7 @@ function StatRow ({ label, value, hint }) {
         <div style={{ color: colors.text.secondary, fontSize: 13 }}>{label}</div>
         {hint && <div style={{ color: colors.text.muted, fontSize: 11 }}>{hint}</div>}
       </div>
-      <span style={{ color: colors.text.primary, fontSize: 14, fontFamily: MONO }}>{value}</span>
+      <span style={{ color: colors.text.primary, fontSize: 14, fontFamily: MONO, textAlign: 'right', wordBreak: 'break-all', minWidth: 0 }}>{value}</span>
     </div>
   )
 }
@@ -2257,6 +2257,10 @@ function ConnectionDetails () {
             <StatRow label='Connected right now' value={s.connections} hint='Other devices this phone is talking to.' />
             <StatRow label='Direct connections tried' value={p.direct ?? 0} hint='Straight to the other device, no helper involved.' />
             <StatRow label='Times the helper was offered' value={p.offered ?? 0} hint='A direct connection had already failed, so this phone asked to route around it.' />
+            <StatRow label='Connections sent through the helper' value={s.relayDials ?? 0} hint='Dials from this phone that went through the helper.' />
+            {/* The code stays in the text on purpose: a user copying this into an
+                email tells us exactly which direct attempt failed. */}
+            {s.lastDirectFailure && <StatRow label='Last direct try failed' value={s.lastDirectFailure.code} hint='Why the newest direct connection did not work. After this the phone uses the helper for that device.' />}
             {p.suppressed > 0 && <StatRow label='Times it was needed but off' value={p.suppressed} hint='A direct connection failed and the helper was switched off, so nothing was tried.' />}
             <StatRow label='Connections we helped relay' value={s.relaying ? `${s.relaying.successes}/${s.relaying.attempts}` : '-'} hint='The other device asked to route through the helper to reach this one. Counted separately from the row above.' />
             {s.randomizedNat && <Explainer title='This network never allows a direct connection.'>Every connection from this phone will use the helper. Switching it off means nothing will sync here.</Explainer>}

@@ -157,3 +157,120 @@ test('createRelaySwarm hands Hyperswarm a direct-first function, not a bare key'
     await swarm.destroy()
   }
 })
+
+// --- which failed dials switch a peer to the relay --------------------------
+//
+// hyperdht ends a direct dial in many more ways than the three codes Hyperswarm
+// counts. PearList users on mobile data never synced because of it (2026-10-15,
+// 2026-12-04). Any dial that errors before it opened now switches that peer,
+// except failures where the other phone was never reached.
+
+const EventEmitter = require('node:events')
+const PEER = Buffer.alloc(32, 7)
+
+function fakeDht () {
+  const calls = []
+  const dht = new EventEmitter()
+  dht.randomized = false
+  dht.connect = (key, opts) => { const s = new EventEmitter(); calls.push({ opts, s }); return s }
+  return { dht, calls }
+}
+
+function freshState () {
+  relay._resetUseRelay()
+  relay._resetStats()
+  relay._resetFailures()
+  relay.setUseRelay(true)
+}
+
+test('relayingDht: any failed direct dial switches that peer to the relay', () => {
+  for (const code of ['HOLEPUNCH_ABORTED', 'HOLEPUNCH_PROBE_TIMEOUT', 'CANNOT_HOLEPUNCH', 'REMOTE_NOT_HOLEPUNCHING', 'REMOTE_ABORTED', 'REQUEST_TIMEOUT', 'HANDSHAKE_UNFINISHED', undefined]) {
+    freshState()
+    const { dht, calls } = fakeDht()
+    const w = relay.relayingDht(dht)
+    w.connect(PEER, {})
+    assert.deepEqual(calls[0].opts, {}, 'direct first')
+    calls[0].s.emit('error', Object.assign(new Error('x'), code ? { code } : {}))
+    w.connect(PEER, {})
+    assert.deepEqual(calls[1].opts, { relayThrough: KEY }, String(code))
+    assert.equal(relay.lastDirectFailure().code, code || 'UNKNOWN')
+    assert.equal(typeof relay.lastDirectFailure().at, 'number')
+    assert.equal(relay.relayDialCount(), 1)
+  }
+})
+
+test('relayingDht: a peer that was never reached does not switch', () => {
+  for (const code of relay.NOT_A_PATH_FAILURE) {
+    freshState()
+    const { dht, calls } = fakeDht()
+    const w = relay.relayingDht(dht)
+    w.connect(PEER, {})
+    calls[0].s.emit('error', Object.assign(new Error('x'), { code }))
+    w.connect(PEER, {})
+    assert.deepEqual(calls[1].opts, {}, code)
+    assert.equal(relay.lastDirectFailure(), null)
+    assert.equal(relay.relayDialCount(), 0)
+  }
+})
+
+test('relayingDht: a dial that opened and then errored does not switch', () => {
+  freshState()
+  const { dht, calls } = fakeDht()
+  const w = relay.relayingDht(dht)
+  w.connect(PEER, {})
+  calls[0].s.emit('open')
+  calls[0].s.emit('error', Object.assign(new Error('x'), { code: 'ETIMEDOUT' }))
+  w.connect(PEER, {})
+  assert.deepEqual(calls[1].opts, {}, 'opened, then dropped: the path was fine')
+  assert.equal(relay.lastDirectFailure(), null)
+})
+
+test('relayingDht: the toggle still wins, and a network change goes direct again', () => {
+  freshState()
+  const { dht, calls } = fakeDht()
+  const w = relay.relayingDht(dht)
+  w.connect(PEER, {})
+  calls[0].s.emit('error', Object.assign(new Error('x'), { code: 'CANNOT_HOLEPUNCH' }))
+  relay.setUseRelay(false)
+  w.connect(PEER, {})
+  assert.deepEqual(calls[1].opts, {}, 'opted out: never relays')
+  relay.setUseRelay(true)
+  dht.emit('network-change')
+  w.connect(PEER, {})
+  assert.deepEqual(calls[2].opts, {}, 'new network: direct first again')
+})
+
+test('relayingDht: a Hyperswarm dial that passed relayThrough null is switched once, and counted once', () => {
+  freshState()
+  const { dht, calls } = fakeDht()
+  const w = relay.relayingDht(dht)
+  // Hyperswarm runs its own policy (decideRelay) and passes the result in.
+  const hyperswarmDial = () => {
+    const r = relay.decideRelay({ force: false, randomized: false, useRelay: true, relayKey: KEY })
+    return w.connect(PEER, { keyPair: 'kp', relayThrough: r })
+  }
+  hyperswarmDial()
+  assert.deepEqual(calls[0].opts, { keyPair: 'kp', relayThrough: null })
+  calls[0].s.emit('error', Object.assign(new Error('x'), { code: 'HOLEPUNCH_PROBE_TIMEOUT' }))
+  hyperswarmDial()
+  assert.deepEqual(calls[1].opts, { keyPair: 'kp', relayThrough: KEY })
+  assert.deepEqual(relay.relayStats(), { dials: 2, direct: 1, offered: 1, suppressed: 0 })
+  assert.equal(relay.relayDialCount(), 1)
+})
+
+test('relayingDht: wrapping a wrapper hands back the same one', () => {
+  const { dht } = fakeDht()
+  const w = relay.relayingDht(dht)
+  assert.equal(relay.relayingDht(w), w)
+  assert.notEqual(relay.relayingDht(dht), w, 'a plain DHT still gets its own')
+})
+
+test('createRelaySwarm wraps the swarm DHT, and the seeder code reuses that wrapper', async () => {
+  relay._resetUseRelay()
+  const swarm = relay.createRelaySwarm({ keyPair: require('hyperdht').keyPair(), localDb: null })
+  try {
+    assert.equal(relay.relayingDht(swarm.dht), swarm.dht)
+  } finally {
+    await swarm.destroy()
+  }
+})
