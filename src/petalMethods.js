@@ -11,6 +11,7 @@
 
 const { signValue } = require('@peerloom/core/records')
 const { defaultEncodeInvite } = require('@peerloom/core/engine')
+const { topicForKey } = require('@peerloom/core/swarm')
 const b4a = require('b4a')
 const sodium = require('sodium-universal')
 
@@ -935,6 +936,35 @@ function lookupNow (swarm) {
     try { d.refresh().catch(() => {}); n++ } catch {}
   }
   return n
+}
+
+// After a partner joins, look the owner up again a few times until they connect.
+// The partner joins client-only, so its one lookup at join is the only way it
+// finds the owner. On a just-made share that lookup often runs before the
+// owner's announce has landed, finds no one, and Hyperswarm then waits ~10
+// minutes to look again. Measured on the real DHT 2026-12-04: the lookup took
+// ~2s, the owner's announce ~3s, and a join made at once stalled every time.
+// The relay cannot help here because no dial is ever made.
+const JOIN_LOOKUP_DELAYS_MS = [3000, 7000, 15000, 30000, 60000]
+
+function lookAgainUntilConnected (ctx, groupId, delays = JOIN_LOOKUP_DELAYS_MS) {
+  let i = 0
+  const next = () => {
+    if (i >= delays.length) return
+    const t = setTimeout(async () => {
+      try {
+        const base = ctx.bases && ctx.bases.get(groupId)
+        if (!base || baseHasPeer(base) || !ctx.swarm || typeof ctx.swarm.status !== 'function') return
+        const rec = (await ctx.localDb.get('groups:joined:' + groupId))?.value
+        const d = rec && rec.groupKey && ctx.swarm.status(topicForKey(rec.groupKey))
+        if (!d) return
+        d.refresh().catch(() => {})
+      } catch { return }
+      next()
+    }, delays[i++])
+    if (typeof t.unref === 'function') t.unref()
+  }
+  next()
 }
 
 const methods = {
@@ -1967,6 +1997,7 @@ const methods = {
     // Tell the owner who joined (best-effort; may be too early if we are not yet a
     // writer - partner:view + member:publish re-attempt once writable).
     await publishMember(ctx, r.groupId).catch(() => {})
+    lookAgainUntilConnected(ctx, r.groupId)
     return { groupId: r.groupId }
   },
 
@@ -2066,6 +2097,7 @@ const methods = {
     const r = await ctx.joinGroup({ inviteKey: reencodeInvite(m), announce: false, namespace: groupId + ':r' + attempt })
     await tagKind(ctx, r.groupId, 'shared-in')
     await publishMember(ctx, r.groupId).catch(() => {})
+    lookAgainUntilConnected(ctx, r.groupId)
     return { groupId: r.groupId, attempt }
   },
 
@@ -2100,5 +2132,6 @@ for (const name of Object.keys(methods)) {
   })
 }
 wrapped._resetMigrationForTest = _resetMigrationForTest
+wrapped._lookAgainUntilConnectedForTest = lookAgainUntilConnected
 
 module.exports = wrapped
