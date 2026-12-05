@@ -15,7 +15,7 @@ const Corestore = require('corestore')
 const { createGroupEngine } = require('@peerloom/core/engine')
 const { applyPetalOp } = require('../src/petalWire')
 const petalMethods = require('../src/petalMethods')
-const { _resetForTest, _setDeviceLinkEnabledForTest } = require('../src/deviceLink')
+const { _resetForTest, _setDeviceLinkEnabledForTest, currentDeviceLink } = require('../src/deviceLink')
 
 const _tmpDirs = []
 function tmpDir () { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'pearpetal-mig-')); _tmpDirs.push(d); return d }
@@ -137,4 +137,22 @@ test('cycle:status sees a base recorded only in personalMeta:current', async () 
   assert.equal((await d.call('cycle:status', {})).hasBase, true)
   _resetForTest()
   await d.engine.close()
+})
+
+// Found 2026-12-04: engine.close() left device-link running on the closed store.
+// A later append to its personal base then looped in Autobase at 100% CPU, so
+// about 1 in 15 full test runs hung here. Closing the engine stops it first.
+test('closing the engine stops device-link and closes its personal base', async () => {
+  const dir = tmpDir()
+  _setDeviceLinkEnabledForTest(true); _resetForTest(); petalMethods._resetMigrationForTest()
+  const d = driver(dir)
+  await d.call('init', {})
+  await d.call('cycle:create', {})
+  const dl = currentDeviceLink()
+  const base = dl && dl.personalBase
+  assert.equal(!!base, true, 'device-link started with a personal base')
+  await d.engine.close()
+  assert.equal(currentDeviceLink() === null, true, 'no running device-link is left behind')
+  assert.equal(dl.personalBase === null, true, 'device-link was stopped')
+  assert.equal(base.closed, true, 'its personal base was closed')
 })

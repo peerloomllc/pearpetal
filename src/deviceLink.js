@@ -177,8 +177,10 @@ function getDeviceLink (ctx) {
   // for the life of the worklet (seen 2026-10-13, an app:foreground that reached
   // the worklet ahead of init on an iPhone cold start left the cycle screen empty).
   if (!ctx || !ctx.store || !ctx.swarm || !ctx.localDb) return Promise.reject(new Error('the engine is still starting'))
-  _dlPromise = (async () => {
-    const dl = createDeviceLink({
+  let dl = null
+  let closed = false
+  const p = _dlPromise = (async () => {
+    dl = createDeviceLink({
       store: ctx.store,
       swarm: ctx.swarm,
       localDb: ctx.localDb,
@@ -206,14 +208,33 @@ function getDeviceLink (ctx) {
     trace.mark('dl:start begin')
     await dl.start()
     trace.mark('dl:start end', { enabled: !!dl.isEnabled, encrypted: !!dl.isEncrypted })
+    // The engine closed while this was starting: stop what start opened.
+    if (closed) { try { await dl.stop() } catch {} throw new Error('the engine closed') }
     _dl = dl
     republishOnce(dl)
     setTimeout(() => firePersonalUpdated(ctx), 0)
     return dl
   })()
   // Never keep a failed start: the next call tries again.
-  _dlPromise.catch((e) => { _dlPromise = null; try { require('./trace').mark('dl:start failed', { err: e && e.message }) } catch {} })
-  return _dlPromise
+  p.catch((e) => { if (_dlPromise === p) _dlPromise = null; try { require('./trace').mark('dl:start failed', { err: e && e.message }) } catch {} })
+  // Stop device-link before the engine closes the store it shares. Left
+  // running, its personal base outlives the store: a later append (the
+  // deferred deviceMeta seed, the republish, a move check) then loops in
+  // Autobase's _appendBatch, because a base on a closed store never flushes
+  // and is not closing. That pinned a CPU at 100% for good, after data:erase in
+  // the app and after every engine.close() in the tests.
+  const engine = ctx.engine
+  if (engine && typeof engine.close === 'function') {
+    const close = engine.close
+    engine.close = async (...args) => {
+      engine.close = close
+      closed = true
+      if (_dlPromise === p) { _dlPromise = null; _dl = null }
+      if (dl) { try { await dl.stop() } catch {} }
+      return close(...args)
+    }
+  }
+  return p
 }
 
 // Drop the cached instance (tests model a fresh worklet).
