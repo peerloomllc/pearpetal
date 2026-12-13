@@ -215,25 +215,26 @@ function getDeviceLink (ctx) {
     setTimeout(() => firePersonalUpdated(ctx), 0)
     return dl
   })()
-  // Never keep a failed start: the next call tries again.
-  p.catch((e) => { if (_dlPromise === p) _dlPromise = null; try { require('./trace').mark('dl:start failed', { err: e && e.message }) } catch {} })
-  // Stop device-link before the engine closes the store it shares. Left
-  // running, its personal base outlives the store: a later append (the
-  // deferred deviceMeta seed, the republish, a move check) then loops in
-  // Autobase's _appendBatch, because a base on a closed store never flushes
-  // and is not closing. That pinned a CPU at 100% for good, after data:erase in
-  // the app and after every engine.close() in the tests.
   const engine = ctx.engine
-  if (engine && typeof engine.close === 'function') {
-    const close = engine.close
-    engine.close = async (...args) => {
-      engine.close = close
+  const origClose = engine && typeof engine.close === 'function' ? engine.close : null
+  let wrappedClose = null
+  if (origClose) {
+    wrappedClose = async (...args) => {
+      if (engine.close === wrappedClose) engine.close = origClose
       closed = true
       if (_dlPromise === p) { _dlPromise = null; _dl = null }
       if (dl) { try { await dl.stop() } catch {} }
-      return close(...args)
+      return origClose(...args)
     }
+    engine.close = wrappedClose
   }
+  // Never keep a failed start: clean up partial state and let the next call retry.
+  p.catch((e) => {
+    if (_dlPromise === p) _dlPromise = null
+    if (engine && wrappedClose && engine.close === wrappedClose) engine.close = origClose
+    if (dl && !closed) { try { dl.stop().catch(() => {}) } catch {} }
+    try { require('./trace').mark('dl:start failed', { err: e && e.message }) } catch {}
+  })
   return p
 }
 

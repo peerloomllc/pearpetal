@@ -399,9 +399,6 @@ function Onboarding ({ onReady, onViewerReady, onStartSetup }) {
   // flag flips); a partner-viewer + core-group installs never see it.
   const [dlEnabled, setDlEnabled] = useState(false)
   useEffect(() => { call('deviceLink:status').then((r) => setDlEnabled(!!(r && r.enabled))).catch(() => {}) }, [])
-  // Apple Health is offered only where it actually works (iOS, HealthKit present).
-  // Everywhere else the file import is the whole story, and needs no permission.
-  useEffect(() => { call('shell:health:appleAvailable').then((r) => setAppleHealth(!!(r && r.available))).catch(() => {}) }, [])
 
   // Name/photo, collected for a tracker or a partner-viewer (NOT a linked device -
   // that inherits the primary's profile). profile:set is device-local (no base
@@ -2085,12 +2082,14 @@ function NotifRow ({ label, desc, on, onClick }) {
 function NotificationsCard () {
   const [n, setN] = useState(null)
   const [open, setOpen] = useState(false)
+  const setSeq = useRef(0)
   useEffect(() => { call('shell:notifications:get').then(setN).catch(() => setN({ enabled: false })) }, [])
   if (!n) return null
   const set = async (patch) => {
+    const seq = ++setSeq.current
     setN((p) => ({ ...p, ...patch })) // optimistic
     const next = await call('shell:notifications:set', patch).catch(() => null)
-    if (next) setN(next)
+    if (next && seq === setSeq.current) setN(next)
     haptic('light')
   }
   const denied = n.enabled && n.osGranted === false
@@ -2183,6 +2182,7 @@ const SEEDER_WARNING = 'A seeder can never read your cycle log or what you share
 // A centred modal: a question with two buttons, a spinner while something runs,
 // or a result with one button. Portaled to <body> so a card's overflow cannot clip it.
 function SeederModal ({ title, text, extra = null, busy = false, confirmLabel, danger = false, onConfirm, onClose, closeLabel = 'Cancel' }) {
+  useBackHandler(true, () => { if (!busy && onClose) onClose() })
   return createPortal(
     <div data-testid='seeder-modal' style={{ position: 'fixed', inset: 0, zIndex: 80, background: 'rgba(0,0,0,0.55)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: spacing.lg }}>
       <div style={{ ...card, maxWidth: 400, width: '100%', textAlign: 'center', display: 'flex', flexDirection: 'column', gap: spacing.sm }}>
@@ -2546,11 +2546,12 @@ function DevicesCard () {
   const [removing, setRemoving] = useState(null) // the device awaiting a remove confirmation
   const [busy, setBusy] = useState(false)
   const load = useCallback(async () => {
+    if (!open) return
     const list = await call('device:getAll').catch(() => [])
     list.sort((a, b) => (b.self ? 1 : 0) - (a.self ? 1 : 0)) // this device always on top
     setDevices(list)
     try { const r = await call('link:invite'); setInvite(r.inviteKey) } catch {}
-  }, [])
+  }, [open])
   useSynced(load)
   const inviteLink = linkUrl(invite)
   const share = () => call('shell:share', { title: 'Link a device to PearPetal', text: inviteLink }).catch(() => {})
@@ -2859,9 +2860,6 @@ function CycleSettings ({ onClose, onSaved, onFlower, scrollTo, onScrolled, them
   // device-link path is active; hidden in production until the flag flips.
   const [dlEnabled, setDlEnabled] = useState(false)
   useEffect(() => { call('deviceLink:status').then((r) => setDlEnabled(!!(r && r.enabled))).catch(() => {}) }, [])
-  // Apple Health is offered only where it actually works (iOS, HealthKit present).
-  // Everywhere else the file import is the whole story, and needs no permission.
-  useEffect(() => { call('shell:health:appleAvailable').then((r) => setAppleHealth(!!(r && r.available))).catch(() => {}) }, [])
   // Live-refresh prefs on sync so settings changed on another device appear
   // without leaving the screen. Controlled chips/steppers only (no free-text tied
   // to prefs), so re-reading is safe; an optimistic save re-reads the same value.
@@ -2878,7 +2876,7 @@ function CycleSettings ({ onClose, onSaved, onFlower, scrollTo, onScrolled, them
     return () => clearTimeout(t)
   }, [prefs, scrollTo])
   if (!prefs) return null
-  const save = async (patch) => { const next = { ...prefs, ...patch }; setPrefs(next); await call('prefs:set', patch).catch(() => {}); onSaved && onSaved() }
+  const save = async (patch) => { setPrefs((p) => ({ ...p, ...patch })); await call('prefs:set', patch).catch(() => {}); onSaved && onSaved() }
   const pickFlower = (key) => { save({ flower: key }); onFlower && onFlower(key); haptic('light') }
 
   const inShell = typeof window !== 'undefined' && !!window.ReactNativeWebView
@@ -3499,10 +3497,11 @@ const VIEWER_NAV_TABS = [
   { key: 'about', label: 'About', Icon: Info },
 ]
 function BottomNav ({ active, onTab, tabs = NAV_TABS }) {
+  const theme = useContext(ThemeContext)
   const activeIndex = Math.max(0, tabs.findIndex((t) => t.key === active))
   const pct = 100 / tabs.length // tab width (owner has 4 tabs, viewer 3)
   return (
-    <div style={{ position: 'fixed', left: 0, right: 0, bottom: 0, zIndex: 40, display: 'flex', background: 'rgba(20,15,17,0.94)', backdropFilter: 'blur(12px)', WebkitBackdropFilter: 'blur(12px)', borderTop: `1px solid ${colors.border}`, paddingBottom: 'var(--pear-safe-bottom)' }}>
+    <div style={{ position: 'fixed', left: 0, right: 0, bottom: 0, zIndex: 40, display: 'flex', background: theme === 'light' ? 'rgba(253,247,249,0.94)' : 'rgba(20,15,17,0.94)', backdropFilter: 'blur(12px)', WebkitBackdropFilter: 'blur(12px)', borderTop: `1px solid ${colors.border}`, paddingBottom: 'var(--pear-safe-bottom)' }}>
       {/* A single accent that slides to the active tab (centered over it). */}
       <div style={{ position: 'absolute', top: 0, height: 2, width: 26, borderRadius: 2, background: colors.primary, left: `calc(${(activeIndex + 0.5) * pct}% - 13px)`, transition: 'left 280ms cubic-bezier(0.4,0,0.2,1)' }} />
       {tabs.map((t) => {

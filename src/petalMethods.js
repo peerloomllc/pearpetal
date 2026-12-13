@@ -846,14 +846,15 @@ async function refreshShares (ctx) {
   // opened from another device's row is `linked`.
   const shares = (await membershipsByKind(ctx, 'shared-out')).filter((m) => !m.revoked && !m.linked)
   if (!shares.length) return
-  try { await ctx.localDb.put(SHARES_DAY_KEY, todayIso()) } catch {}
   let projData
   try { projData = await computeProjection(ctx) } catch { return }
+  let wrote = 0
   for (const m of shares) {
     const base = ctx.bases.get(m.groupId)
     if (!base || !base.writable) continue
-    try { await writeProjection(ctx, m.groupId, m.scope || 'phase', projData.proj, projData.dayRows, !!m.notes) } catch {}
+    try { await writeProjection(ctx, m.groupId, m.scope || 'phase', projData.proj, projData.dayRows, !!m.notes); wrote++ } catch {}
   }
+  if (wrote > 0) { try { await ctx.localDb.put(SHARES_DAY_KEY, todayIso()) } catch {} }
 }
 
 // The day the projection was last written, device-local. The projection's day
