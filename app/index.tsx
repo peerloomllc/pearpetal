@@ -91,6 +91,7 @@ const SLOW_METHODS = new Set([
   'export:data', 'import:data', 'health:importFile', 'health:import', 'recovery:getPhrase',
 ])
 function callRaw (method: string, args: any = {}): Promise<any> {
+  if (!_worklet?.IPC) return Promise.resolve({ id: 0, error: 'engine not running' })
   return new Promise((resolve) => {
     const id = _nextId++
     const ms = SLOW_METHODS.has(method) ? IPC_TIMEOUT_SLOW_MS : IPC_TIMEOUT_MS
@@ -99,7 +100,14 @@ function callRaw (method: string, args: any = {}): Promise<any> {
       resolve({ id, error: `the engine did not answer ${method} within ${Math.round(ms / 1000)}s` })
     }, ms)
     _pending.set(id, (msg) => { clearTimeout(timer); resolve(msg) })
-    sendToWorklet({ id, method, args })
+    try {
+      sendToWorklet({ id, method, args })
+    } catch (err: any) {
+      if (_pending.delete(id)) {
+        clearTimeout(timer)
+        resolve({ id, error: err?.message ?? String(err) })
+      }
+    }
   })
 }
 function emitEvent (event: string, data?: any) {
@@ -199,13 +207,14 @@ function startWorklet (): Promise<string | null> {
     _worklet = new Worklet()
     await _worklet.start('/app.bundle', b4a.from(bundle, 'base64'))
 
-    let buffer = ''
+    let buffer: Uint8Array = b4a.alloc(0)
     _worklet.IPC.on('data', (chunk: any) => {
-      buffer += b4a.toString(chunk)
+      const part = b4a.isBuffer(chunk) ? chunk : b4a.from(chunk)
+      buffer = buffer.byteLength ? b4a.concat([buffer, part]) : part
       let nl
-      while ((nl = buffer.indexOf('\n')) !== -1) {
-        const line = buffer.slice(0, nl)
-        buffer = buffer.slice(nl + 1)
+      while ((nl = buffer.indexOf(0x0a)) !== -1) {
+        const line = b4a.toString(buffer.subarray(0, nl))
+        buffer = buffer.subarray(nl + 1)
         if (!line) continue
         try {
           const msg = JSON.parse(line)
@@ -637,6 +646,7 @@ export default function Shell () {
 
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (lockedRef.current) return false
       if (canBackRef.current) { emitEvent('back'); return true }
       return false
     })
@@ -744,8 +754,13 @@ export default function Shell () {
         case 'shell:import': {
           const res = await withPicker(() => DocumentPicker.getDocumentAsync({ type: 'application/json', copyToCacheDirectory: true }))
           if (res.canceled || !res.assets?.[0]?.uri) return reply(id, { json: null })
-          const json = await FileSystem.readAsStringAsync(res.assets[0].uri, { encoding: FileSystem.EncodingType.UTF8 })
-          return reply(id, { json })
+          const uri = res.assets[0].uri
+          try {
+            const json = await FileSystem.readAsStringAsync(uri, { encoding: FileSystem.EncodingType.UTF8 })
+            return reply(id, { json })
+          } finally {
+            FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => {})
+          }
         }
         case 'shell:health:appleAvailable': {
           return reply(id, { available: healthReadAvailable() })
@@ -782,6 +797,8 @@ export default function Shell () {
             text = await FileSystem.readAsStringAsync(asset.uri, { encoding: FileSystem.EncodingType.UTF8 })
           } catch {
             return reply(id, { ok: false, reason: 'unreadable' })
+          } finally {
+            FileSystem.deleteAsync(asset.uri, { idempotent: true }).catch(() => {})
           }
           if (text.length > 2_000_000 && text.indexOf('<Record') !== -1) {
             const kept = text.split('\n').filter((l) =>

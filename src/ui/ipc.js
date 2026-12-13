@@ -29,14 +29,17 @@ if (typeof window !== 'undefined') {
   window.__pearEvent = (name, data) => {
     const set = listeners.get(name)
     if (set && set.size) { for (const fn of set) { try { fn(data) } catch {} } }
-    else earlyEvents.push([name, data])
+    else {
+      if (earlyEvents.length >= 100) earlyEvents.shift()
+      earlyEvents.push([name, data])
+    }
   }
 }
 
 // Methods that change the on-device prediction. After one lands, ask the shell to
 // re-arm the scheduled cycle reminders so they track the fresh projection without
 // waiting for the next app foreground (a no-op unless notifications are on).
-const RESCHEDULE_AFTER = new Set(['day:set', 'period:log', 'prefs:set', 'import:data', 'cycle:create', 'link:join'])
+const RESCHEDULE_AFTER = new Set(['day:set', 'day:delete', 'period:log', 'period:delete', 'prefs:set', 'import:data', 'cycle:create', 'link:join'])
 let _resyncTimer = null
 function scheduleNotifResync () {
   if (_resyncTimer) return
@@ -80,15 +83,23 @@ function realCall (method, args) {
       resolve: (r) => { clearTimeout(timer); if (RESCHEDULE_AFTER.has(method)) scheduleNotifResync(); resolve(r) },
       reject: (e) => { clearTimeout(timer); reject(e) },
     })
-    window.ReactNativeWebView.postMessage(JSON.stringify({ id, method, args: args || {} }))
+    try {
+      window.ReactNativeWebView.postMessage(JSON.stringify({ id, method, args: args || {} }))
+    } catch (err) {
+      if (pending.delete(id)) {
+        clearTimeout(timer)
+        reject(err)
+      }
+    }
   })
 }
 
 export function on (event, fn) {
   if (!listeners.has(event)) listeners.set(event, new Set())
   listeners.get(event).add(fn)
-  for (let i = earlyEvents.length - 1; i >= 0; i--) {
+  for (let i = 0; i < earlyEvents.length;) {
     if (earlyEvents[i][0] === event) { const [, data] = earlyEvents.splice(i, 1)[0]; try { fn(data) } catch {} }
+    else i++
   }
   return () => listeners.get(event)?.delete(fn)
 }

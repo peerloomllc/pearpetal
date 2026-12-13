@@ -199,7 +199,7 @@ export function PregnancyDial ({ progress = 0, weeks = 0, days = 0, flower = 'ro
         <circle cx={CX} cy={CY} r={120} fill='url(#pregGlow)' opacity={glow} />
         <circle cx={CX} cy={CY} r={R} fill='none' stroke={colors.track} strokeWidth={10} />
         {p > 0.002 && <path d={arcPath(R, -90, arcEnd)} fill='none' stroke={colors.primary} strokeWidth={10} strokeLinecap='round' />}
-        {[14, 28].map((wk) => { const [x1, y1] = polar(R - 7, triDeg(wk)), [x2, y2] = polar(R + 7, triDeg(wk)); return <line key={wk} x1={x1} y1={y1} x2={x2} y2={y2} stroke='rgba(255,255,255,0.5)' strokeWidth={1.6} /> })}
+        {[14, 28].map((wk) => { const [x1, y1] = polar(R - 7, triDeg(wk)), [x2, y2] = polar(R + 7, triDeg(wk)); return <line key={wk} x1={x1} y1={y1} x2={x2} y2={y2} stroke={theme === 'light' ? 'rgba(20,15,17,0.45)' : 'rgba(255,255,255,0.5)'} strokeWidth={1.6} /> })}
         <g transform={`translate(${CX},${CY})`}>
           {fl.petals.map((pt, i) => <path key={i} d={pt.d} fill={pt.fill} opacity={pt.opacity} transform={pt.transform} />)}
           <circle cx={0} cy={0} r={fl.center.r} fill={fl.center.fill} />
