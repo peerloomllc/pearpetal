@@ -99,10 +99,17 @@ test('temperatures are rounded to two decimals', () => {
   assert.equal(r.writes[0].patch.bbt, 36.45)
 })
 
-test('an oversized import is capped and the overflow is reported, never silent', () => {
-  const many = Array.from({ length: MAX_SAMPLES + 25 }, (_, i) => ({ date: '2026-07-10', bbt: 36.4 + (i % 5) / 100 }))
+test('an oversized import is capped and keeps the most recent samples, reporting overflow', () => {
+  const many = Array.from({ length: MAX_SAMPLES + 25 }, (_, i) => {
+    const d = new Date(Date.UTC(2023, 0, 1 + i))
+    const iso = d.toISOString().slice(0, 10)
+    return { date: iso, bbt: 36.4 }
+  })
   const r = plan({}, many)
   assert.equal(r.overflow, 25)
+  assert.equal(r.writes.length, MAX_SAMPLES)
+  assert.equal(r.writes[0].date, many[25].date)
+  assert.equal(r.writes[r.writes.length - 1].date, many[many.length - 1].date)
 })
 
 test('the source is recorded per field and carried through', () => {

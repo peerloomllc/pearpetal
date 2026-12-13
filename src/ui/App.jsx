@@ -121,18 +121,23 @@ function Btn ({ children, onClick, kind = 'primary', style, disabled }) {
 // Shared bottom-sheet chrome: slides up on open, slides down on dismiss (backdrop
 // tap or the `close` passed to children). children is a render function receiving
 // the animated close, so a sheet's own Cancel/Done buttons animate out too.
-function BottomSheet ({ onClose, children, maxWidth = 460 }) {
+function BottomSheet ({ onClose, children, maxWidth = 460, locked = false }) {
   const [closing, setClosing] = useState(false)
   const done = useRef(false)
-  const close = useCallback(() => {
+  const lockedRef = useRef(locked)
+  lockedRef.current = locked
+  const timer = useRef(null)
+  useEffect(() => () => { if (timer.current) clearTimeout(timer.current) }, [])
+  const close = useCallback((force) => {
     if (done.current) return
+    if (lockedRef.current && force !== true) return
     done.current = true
     setClosing(true)
-    setTimeout(onClose, 190)
+    timer.current = setTimeout(onClose, 190)
   }, [onClose])
-  useBackHandler(true, close) // Android Back animates the sheet closed
+  useBackHandler(true, () => close()) // Android Back animates the sheet closed
   return (
-    <div onClick={close} style={{ position: 'fixed', inset: 0, zIndex: 60, background: 'rgba(0,0,0,0.55)', display: 'flex', alignItems: 'flex-end', animation: `pearpetal-overlay-${closing ? 'out' : 'in'} 200ms ease forwards` }}>
+    <div onClick={() => close()} style={{ position: 'fixed', inset: 0, zIndex: 60, background: 'rgba(0,0,0,0.55)', display: 'flex', alignItems: 'flex-end', animation: `pearpetal-overlay-${closing ? 'out' : 'in'} 200ms ease forwards` }}>
       <div onClick={(e) => e.stopPropagation()} style={{ width: '100%', maxWidth, margin: '0 auto', background: colors.surface.card, borderTopLeftRadius: radius.xl, borderTopRightRadius: radius.xl, border: `1px solid ${colors.border}`, padding: spacing.lg, paddingBottom: `calc(${spacing.lg}px + var(--pear-safe-bottom))`, display: 'flex', flexDirection: 'column', gap: spacing.md, animation: `pearpetal-sheet-${closing ? 'down' : 'up'} ${closing ? 190 : 260}ms cubic-bezier(0.32,0.72,0,1) forwards` }}>
         {children(close)}
       </div>
@@ -387,6 +392,7 @@ function Onboarding ({ onReady, onViewerReady, onStartSetup }) {
   const [avatar, setAvatar] = useState(null) // avatar data URL
   const [code, setCode] = useState('')
   const [err, setErr] = useState('')
+  const [busy, setBusy] = useState(false)
   const [scanning, setScanning] = useState(false)
   const [scanMode, setScanMode] = useState('partner') // 'partner' | 'device' - which flow a scan feeds
   // Own-device linking is offered only on the device-link path (hidden until the
@@ -401,28 +407,29 @@ function Onboarding ({ onReady, onViewerReady, onStartSetup }) {
   // that inherits the primary's profile). profile:set is device-local (no base
   // needed), safe before any cycle exists. On save we advance into the chosen flow.
   const saveProfile = async () => {
-    const dn = name.trim()
-    if (dn || avatar) { try { await call('profile:set', { displayName: dn, avatar: avatar || undefined }) } catch {} }
-    setErr('')
-    if (choice === 'view') setPhase('partner')
-    else start()
-  }
-  const start = async () => {
-    setErr('')
-    // Create the private base, then hand off to the guided setup wizard (which
-    // also offers restoring a backup) instead of dropping onto an empty dial.
-    try { await call('cycle:create'); haptic('success'); onStartSetup() } catch (e) { setErr(e.message) }
+    if (busy) return
+    setBusy(true); setErr('')
+    try {
+      const dn = name.trim()
+      if (dn || avatar) { try { await call('profile:set', { displayName: dn, avatar: avatar || undefined }) } catch {} }
+      if (choice === 'view') { setPhase('partner'); return }
+      // Create the private base, then hand off to the guided setup wizard (which
+      // also offers restoring a backup) instead of dropping onto an empty dial.
+      await call('cycle:create'); haptic('success'); onStartSetup()
+    } catch (e) { setErr(e.message) } finally { setBusy(false) }
   }
   const joinPartner = async (raw) => {
-    setErr('')
-    try { await call('partner:join', { inviteKey: parseInvite(typeof raw === 'string' ? raw : code) }); haptic('success'); onViewerReady() } catch (e) { setErr(e.message) }
+    if (busy) return
+    setBusy(true); setErr('')
+    try { await call('partner:join', { inviteKey: parseInvite(typeof raw === 'string' ? raw : code) }); haptic('success'); onViewerReady() } catch (e) { setErr(e.message) } finally { setBusy(false) }
   }
   // Link THIS fresh device to the owner's cycle by consuming a scanned/pasted
   // `pearpetal://pair?...` URL (device-link path). link:join resolves once this
   // device is a writer on the personal base, then we boot into the owner's cycle.
   const joinDevice = async (raw) => {
-    setErr('')
-    try { await call('link:join', { inviteKey: (typeof raw === 'string' ? raw : code).trim() }); haptic('success'); onReady() } catch (e) { setErr(e.message) }
+    if (busy) return
+    setBusy(true); setErr('')
+    try { await call('link:join', { inviteKey: (typeof raw === 'string' ? raw : code).trim() }); haptic('success'); onReady() } catch (e) { setErr(e.message) } finally { setBusy(false) }
   }
   const submit = () => (phase === 'link' ? joinDevice() : joinPartner())
   const onScanned = (txt) => { setScanning(false); (scanMode === 'device' ? joinDevice : joinPartner)(txt) }
@@ -474,7 +481,8 @@ function Onboarding ({ onReady, onViewerReady, onStartSetup }) {
           <input value={name} onChange={(e) => setName(e.target.value)} placeholder='Your name' maxLength={64}
             style={{ background: colors.surface.input, color: colors.text.primary, border: `1px solid ${colors.border}`, borderRadius: radius.md, padding: '10px 12px', fontSize: 15, flex: 1, minWidth: 0 }} />
         </div>
-        <Btn onClick={saveProfile}>Continue</Btn>
+        <Btn onClick={saveProfile} disabled={busy} style={{ opacity: busy ? 0.6 : 1 }}>{busy ? 'Starting…' : 'Continue'}</Btn>
+        {err && <div style={{ color: colors.error, textAlign: 'center', fontSize: 14 }}>{err}</div>}
       </>,
     )
   }
@@ -500,10 +508,10 @@ function Onboarding ({ onReady, onViewerReady, onStartSetup }) {
           <textarea value={code} onChange={(e) => setCode(e.target.value)} placeholder='Paste code' rows={3}
             style={{ background: colors.surface.input, color: colors.text.primary, border: `1px solid ${colors.border}`, borderRadius: radius.lg, padding: spacing.md, resize: 'none' }} />
           <div style={{ display: 'flex', gap: spacing.sm }}>
-            <Btn onClick={submit} style={{ flex: 1 }}>View their cycle</Btn>
-            <Btn kind='ghost' onClick={() => { setErr(''); setScanMode('partner'); setScanning(true) }} style={{ flex: 1 }}>Scan QR</Btn>
+            <Btn onClick={submit} disabled={busy} style={{ flex: 1, opacity: busy ? 0.6 : 1 }}>{busy ? 'Connecting…' : 'View their cycle'}</Btn>
+            <Btn kind='ghost' onClick={() => { setErr(''); setScanMode('partner'); setScanning(true) }} disabled={busy} style={{ flex: 1 }}>Scan QR</Btn>
           </div>
-          <Btn kind='ghost' onClick={back}>Back</Btn>
+          <Btn kind='ghost' onClick={back} disabled={busy}>Back</Btn>
         </div>
       )}
       {phase === 'link' && (
@@ -514,10 +522,10 @@ function Onboarding ({ onReady, onViewerReady, onStartSetup }) {
           <textarea value={code} onChange={(e) => setCode(e.target.value)} placeholder='Paste device link' rows={3}
             style={{ background: colors.surface.input, color: colors.text.primary, border: `1px solid ${colors.border}`, borderRadius: radius.lg, padding: spacing.md, resize: 'none' }} />
           <div style={{ display: 'flex', gap: spacing.sm }}>
-            <Btn onClick={submit} style={{ flex: 1 }}>Link this device</Btn>
-            <Btn kind='ghost' onClick={() => { setErr(''); setScanMode('device'); setScanning(true) }} style={{ flex: 1 }}>Scan QR</Btn>
+            <Btn onClick={submit} disabled={busy} style={{ flex: 1, opacity: busy ? 0.6 : 1 }}>{busy ? 'Linking…' : 'Link this device'}</Btn>
+            <Btn kind='ghost' onClick={() => { setErr(''); setScanMode('device'); setScanning(true) }} disabled={busy} style={{ flex: 1 }}>Scan QR</Btn>
           </div>
-          <Btn kind='ghost' onClick={back}>Back</Btn>
+          <Btn kind='ghost' onClick={back} disabled={busy}>Back</Btn>
         </div>
       )}
       {err && <div style={{ color: colors.error, textAlign: 'center', fontSize: 14 }}>{err}</div>}
@@ -593,8 +601,10 @@ function SetupWizard ({ onDone }) {
   }
   const enableReminders = async () => {
     setBusy(true)
-    try { setNotif(await call('shell:notifications:set', { enabled: true })) } catch {}
-    setBusy(false); go(1)
+    let res = null
+    try { res = await call('shell:notifications:set', { enabled: true }); setNotif(res) } catch {}
+    setBusy(false)
+    if (!res?.permissionDenied) go(1)
   }
 
   const field = { background: colors.surface.input, color: colors.text.primary, border: `1px solid ${colors.border}`, borderRadius: radius.md, padding: '10px 12px', fontSize: 15 }
@@ -699,11 +709,21 @@ function Sharing ({ onClose, onOpenPartner }) {
   const [partners, setPartners] = useState([])
   const [err, setErr] = useState('')
   const [qrFor, setQrFor] = useState(null)
+  const [creating, setCreating] = useState(false)
   const [busyRevoke, setBusyRevoke] = useState(null)
   const [joinOpen, setJoinOpen] = useState(false)
+  const loadSeq = useRef(0)
+  const mounted = useRef(true)
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
   const load = useCallback(async () => {
-    setShares(await call('share:list').catch(() => []))
-    setPartners(await call('partner:list').catch(() => []))
+    const seq = ++loadSeq.current
+    const [s, p] = await Promise.all([
+      call('share:list').catch(() => undefined),
+      call('partner:list').catch(() => undefined),
+    ])
+    if (!mounted.current || seq !== loadSeq.current) return
+    if (s !== undefined) setShares(s)
+    if (p !== undefined) setPartners(p)
   }, [])
   useSynced(load)
   // Belt-and-suspenders live refresh: group:updated already fires when a joiner's
@@ -712,8 +732,9 @@ function Sharing ({ onClose, onOpenPartner }) {
   // from "Not joined yet" to "Shared with X" in real time.
   useEffect(() => { const t = setInterval(() => load(), 3000); return () => clearInterval(t) }, [load])
   const create = async () => {
-    setErr('')
-    try { await call('share:create', { scope, notes: scope === 'full' && withNotes }); haptic('success'); setWithNotes(false); load() } catch (e) { setErr(e.message) }
+    if (creating) return
+    setCreating(true); setErr('')
+    try { await call('share:create', { scope, notes: scope === 'full' && withNotes }); haptic('success'); setWithNotes(false); await load() } catch (e) { setErr(e.message) } finally { setCreating(false) }
   }
   const revoke = async (groupId) => {
     if (busyRevoke) return // guard against a double-fire revoking an already-gone share
@@ -771,7 +792,7 @@ function Sharing ({ onClose, onOpenPartner }) {
             <Toggle on={withNotes} label='Share my written notes' onClick={() => { haptic('light'); setWithNotes((v) => !v) }} />
           </div>
         )}
-        <Btn onClick={create}>Create a share link</Btn>
+        <Btn onClick={create} disabled={creating} style={{ opacity: creating ? 0.6 : 1 }}>{creating ? 'Creating…' : 'Create a share link'}</Btn>
         <div style={{ color: colors.text.muted, fontSize: 12 }}>Anyone with the link can view what you choose to share, so send it only to people you trust. They can view but never edit, and cannot re-share access to anyone else. Your full log stays on your devices, and your written notes with it unless you switch them on above. Revoking stops future updates, but cannot unsend what was already received.</div>
       </div>
 
@@ -1035,12 +1056,30 @@ function PartnerView ({ groupId, onClose, onLeft }) {
   // Once we've started leaving, the base is torn down, so a racing poll /
   // group:updated must not flash a "partner share not found" error on the way out.
   const leaving = useRef(false)
-  const load = async () => {
+  const mounted = useRef(true)
+  const loadSeq = useRef(0)
+  const checkTimer = useRef(null)
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+      if (checkTimer.current) clearTimeout(checkTimer.current)
+    }
+  }, [])
+  const load = useCallback(async () => {
     if (leaving.current) return
-    try { setData(await call('partner:view', { groupId })); setErr('') } catch (e) { if (!leaving.current) setErr(e.message) }
-  }
-  useEffect(() => { load() }, [groupId])
-  useEffect(() => on('group:updated', (d) => { if (d?.groupId === groupId) load() }), [groupId])
+    const seq = ++loadSeq.current
+    try {
+      const res = await call('partner:view', { groupId })
+      if (!mounted.current || leaving.current || seq !== loadSeq.current) return
+      setData(res); setErr('')
+    } catch (e) {
+      if (!mounted.current || leaving.current || seq !== loadSeq.current) return
+      setErr(e.message)
+    }
+  }, [groupId])
+  useEffect(() => { setData(null); setErr(''); load() }, [groupId, load])
+  useEffect(() => on('group:updated', (d) => { if (d?.groupId === groupId) load() }), [groupId, load])
   // The owner's projection may still be replicating when this view first opens:
   // partner:view returns nulls until share:meta/phase apply, and the group:updated
   // that would refresh us can fire in the gap before this view mounts (it is then
@@ -1069,7 +1108,13 @@ function PartnerView ({ groupId, onClose, onLeft }) {
     setChecking(true)
     try { await call('sync:now', { rebuild: true }) } catch {}
     // Give the lookup and the first replication a moment before re-reading.
-    setTimeout(async () => { await load(); setChecking(false) }, 8000)
+    if (checkTimer.current) clearTimeout(checkTimer.current)
+    checkTimer.current = setTimeout(async () => {
+      checkTimer.current = null
+      if (!mounted.current) return
+      await load()
+      if (mounted.current) setChecking(false)
+    }, 8000)
   }
   const pendingAvatar = !!(data?.ownerHasAvatar && !data?.ownerAvatar)
   // Once the share is revoked, no more updates are coming - stop polling.
@@ -1102,11 +1147,12 @@ function PartnerView ({ groupId, onClose, onLeft }) {
   // window / ovulation only arrive on fertility/full scope; the dial estimates them
   // when absent. The owner's flower species is a device-local pref (never shared),
   // so the partner dial uses the default.
+  const rawCycleLen = phase ? (phase.dayOfCycle || 1) + (predict?.nextPeriodStart ? isoDiff(todayIso(), predict.nextPeriodStart) : 14) : 28
   const partnerPred = phase ? {
     known: true,
     phase: phase.phase,
     dayOfCycle: phase.dayOfCycle,
-    cycleLen: (phase.dayOfCycle || 1) + (predict?.nextPeriodStart ? isoDiff(todayIso(), predict.nextPeriodStart) : 14),
+    cycleLen: rawCycleLen > 0 ? rawCycleLen : 28,
     ovulationEst: predict?.ovulationEst,
     nextPeriodStart: predict?.nextPeriodStart,
     fertileStart: predict?.fertileStart,
@@ -1255,8 +1301,21 @@ function DayEditorSheet ({ date, setDate, onSaved, onClose, onEditPeriod }) {
   // A save that failed (e.g. this device was removed): put the chip back and say why.
   const [saveErr, setSaveErr] = useState('')
 
+  const mounted = useRef(true)
+  const loadSeq = useRef(0)
+  const savingCount = useRef(0)
+  const notesRef = useRef(notes)
+  const rowRef = useRef(row)
+  const dateRef = useRef(date)
+  notesRef.current = notes
+  rowRef.current = row
+  dateRef.current = date
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
+
   const load = useCallback(async () => {
+    const seq = ++loadSeq.current
     const r = await call('day:get', { date }).catch(() => null)
+    if (!mounted.current || seq !== loadSeq.current) return
     setRow(r || { date, flow: null, symptoms: [] })
     setNotes(r?.notes || '')
   }, [date])
@@ -1270,14 +1329,25 @@ function DayEditorSheet ({ date, setDate, onSaved, onClose, onEditPeriod }) {
   // symptoms always, but only adopt the remote note when the notes field is not
   // focused, so a sync never yanks text you are mid-typing (it saves on blur, LWW).
   useEffect(() => on('group:updated', async () => {
+    if (savingCount.current > 0) return
+    const seq = ++loadSeq.current
     const r = await call('day:get', { date }).catch(() => null)
+    if (!mounted.current || seq !== loadSeq.current || savingCount.current > 0) return
     setRow(r || { date, flow: null, symptoms: [] })
     const typingNote = typeof document !== 'undefined' && document.activeElement && document.activeElement.tagName === 'TEXTAREA'
     if (!typingNote) setNotes(r?.notes || '')
   }), [date])
 
-  const save = async (patch, prev) => {
-    try { await call('day:set', { date, ...patch }); setSaveErr(''); flash() } catch (e) { if (prev) setRow(prev); setSaveErr(e.message || 'Could not save that.') }
+  const save = async (patch, prev, targetDate = date) => {
+    savingCount.current++
+    try {
+      await call('day:set', { date: targetDate, ...patch })
+      if (mounted.current) { setSaveErr(''); flash() }
+    } catch (e) {
+      if (mounted.current) { if (prev) setRow(prev); setSaveErr(e.message || 'Could not save that.') }
+    } finally {
+      savingCount.current--
+    }
   }
   const setFlow = async (k) => {
     const flow = row.flow === k ? null : k
@@ -1292,7 +1362,20 @@ function DayEditorSheet ({ date, setDate, onSaved, onClose, onEditPeriod }) {
     setRow({ ...row, symptoms }) // Chip fires the haptic tick on tap
     await save({ symptoms }, prev)
   }
-  const saveNotes = async () => { await save({ notes }, null) }
+  const flushNotes = () => {
+    const curNotes = notesRef.current
+    const savedNotes = rowRef.current?.notes || ''
+    if (rowRef.current && curNotes !== savedNotes) {
+      rowRef.current = { ...rowRef.current, notes: curNotes }
+      save({ notes: curNotes }, null, dateRef.current)
+    }
+  }
+  const saveNotes = async () => {
+    const curNotes = notesRef.current
+    if (rowRef.current) rowRef.current = { ...rowRef.current, notes: curNotes }
+    await save({ notes: curNotes }, null, dateRef.current)
+  }
+  const handleSheetClose = useCallback(() => { flushNotes(); onClose() }, [onClose])
   const flash = () => { setSaved(true); setTimeout(() => setSaved(false), 1200); onSaved && onSaved() }
   // Switching days inside the sheet must not leave a confirm armed for the day
   // you just left, which would remove the wrong one.
@@ -1310,12 +1393,12 @@ function DayEditorSheet ({ date, setDate, onSaved, onClose, onEditPeriod }) {
   }
 
   return (
-    <BottomSheet onClose={onClose}>
+    <BottomSheet onClose={handleSheetClose}>
       {(close) => (
         <>
           {saveErr && <div style={{ color: colors.warn, fontSize: 13, textAlign: 'center' }}>{saveErr}</div>}
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm }}>
-            <input type='date' value={date} max={todayIso()} onChange={(e) => setDate(e.target.value)}
+            <input type='date' value={date} max={todayIso()} onChange={(e) => { if (e.target.value) { flushNotes(); setDate(e.target.value) } }}
               style={{ background: colors.surface.input, color: colors.text.primary, border: `1px solid ${colors.border}`, borderRadius: radius.md, padding: `6px 10px` }} />
             <span style={{ display: 'flex', alignItems: 'center', gap: spacing.md }}>
               <span style={{ color: colors.success, fontSize: 13, opacity: saved ? 1 : 0, transition: 'opacity 200ms' }}>Saved</span>
@@ -2518,7 +2601,7 @@ function DevicesCard () {
         </div>
       </div>
       {removing && (
-        <BottomSheet onClose={() => { if (!busy) setRemoving(null) }}>
+        <BottomSheet locked={busy} onClose={() => setRemoving(null)}>
           {(close) => (
             <>
               <div style={{ fontSize: 16, fontWeight: 600, textAlign: 'center' }}>Remove {removing.label && removing.label !== 'Device' ? removing.label : 'this device'}?</div>
@@ -2528,8 +2611,8 @@ function DevicesCard () {
               <div style={{ color: colors.text.secondary, fontSize: 13, textAlign: 'center', lineHeight: 1.5 }}>
                 If you share your cycle with a partner, it can still see those updates until you end the share. Ending is in Sharing.
               </div>
-              <Btn onClick={async () => { setBusy(true); try { await call('device:remove', { pubkey: removing.pubkey }); haptic('success') } catch {} setBusy(false); close(); load() }} disabled={busy} style={{ background: colors.error, opacity: busy ? 0.6 : 1 }}>{busy ? 'Removing…' : 'Remove'}</Btn>
-              <Btn kind='ghost' onClick={close}>Keep it</Btn>
+              <Btn onClick={async () => { setBusy(true); try { await call('device:remove', { pubkey: removing.pubkey }); haptic('success') } catch {} setBusy(false); close(true); load() }} disabled={busy} style={{ background: colors.error, opacity: busy ? 0.6 : 1 }}>{busy ? 'Removing…' : 'Remove'}</Btn>
+              <Btn kind='ghost' onClick={() => close()} disabled={busy}>Keep it</Btn>
             </>
           )}
         </BottomSheet>
@@ -3555,17 +3638,23 @@ export default function App () {
   // (2026-10-13): a cold start showed Today as "Nothing logged" until the app was
   // reopened, though the log was intact. A failure used to land as an empty list,
   // and nothing asked again until the next change. See TODO.md.
+  const refreshSeq = useRef(0)
+  const retryTimer = useRef(null)
+  useEffect(() => () => { if (retryTimer.current) clearTimeout(retryTimer.current) }, [])
   const refresh = useCallback(async (attempt) => {
     if (!Number.isInteger(attempt)) attempt = 0 // also passed as onSaved, with its own arguments
+    const seq = ++refreshSeq.current
+    if (retryTimer.current) { clearTimeout(retryTimer.current); retryTimer.current = null }
     let failed = false
     const miss = () => { failed = true; return undefined }
-    const [d, pr, p, h, n] = await Promise.all([call('day:getAll').catch(miss), call('cycle:prediction').catch(miss), call('prefs:get').catch(() => null), call('cycle:history').catch(miss), call('share:notedDates').catch(() => null)])
+    const [d, pr, p, h, n] = await Promise.all([call('day:getAll').catch(miss), call('cycle:prediction').catch(miss), call('prefs:get').catch(() => null), call('cycle:history').catch(miss), call('share:notedDates').catch(() => undefined)])
+    if (seq !== refreshSeq.current) return
     if (d !== undefined) setDays(d)
     if (pr !== undefined) setPred(pr)
     if (h !== undefined) setHistory(h)
-    setNotedDates(new Set(n?.dates || []))
+    if (n !== undefined) setNotedDates(new Set(n?.dates || []))
     if (p && p.flower) setFlower(p.flower) // keep the dial's flower in sync when prefs change (incl. synced from another device)
-    if (failed && attempt < 4) setTimeout(() => refreshRef.current(attempt + 1), 3000)
+    if (failed && attempt < 4) retryTimer.current = setTimeout(() => { retryTimer.current = null; refreshRef.current(attempt + 1) }, 3000)
   }, [])
   const refreshRef = useRef(refresh)
   refreshRef.current = refresh
@@ -3683,7 +3772,7 @@ export default function App () {
   else if (mode === 'viewer') {
     if (screen === 'settings') content = <ViewerSettings themePref={themePref} onTheme={changeTheme} />
     else if (screen === 'about') content = <AboutScreen onClose={() => setScreen('main')} />
-    else content = <ViewerHome onOpenPartner={setPartnerGroup} onBecomeOwner={async () => { setScreen('main'); await call('cycle:create').catch(() => {}); setMode('setup') }} />
+    else content = <ViewerHome onOpenPartner={setPartnerGroup} onBecomeOwner={async () => { try { await call('cycle:create'); setScreen('main'); setMode('setup') } catch (e) { setNotice(e?.message || 'Could not start tracking.') } }} />
   }
   else if (screen === 'share') content = <Sharing onClose={() => setScreen('main')} onOpenPartner={setPartnerGroup} />
   else if (screen === 'settings') content = <CycleSettings onClose={() => setScreen('main')} onSaved={refresh} onFlower={setFlower} scrollTo={settingsAnchor} onScrolled={() => setSettingsAnchor(null)} themePref={themePref} onTheme={changeTheme} onErased={setErased} />

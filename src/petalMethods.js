@@ -26,7 +26,7 @@ const shareSync = require('./shareSync')
 const { SHARE_OUT, SHARE_IN } = require('./shareRows')
 const ps = require('./privateStore')
 const relay = require('./relay')
-const { freshPartnerPhase } = require('./partnerFresh')
+const { freshPartnerPhase, isoOfMs } = require('./partnerFresh')
 const seeders = require('./seeders')
 const APP_LABEL = 'PearPetal' // sent at seeder pairing only when the person chooses (seeder:pair)
 
@@ -350,43 +350,60 @@ function _resetOwnerSeedForTest () { _ownerSeeded = false }
 // path-independent, so only the base-resident cycle rows move; the device roster
 // regenerates from device-link deviceMeta as devices re-link (hard-cut, #4).
 let _migrationChecked = false
-function _resetMigrationForTest () { _migrationChecked = false }
+let _migrationPromise = null
+function _resetMigrationForTest () { _migrationChecked = false; _migrationPromise = null }
 
 async function migrateIfNeeded (ctx) {
   if (_migrationChecked || !isDeviceLinkEnabled() || !ctx || !ctx.store) return
-  _migrationChecked = true
-  try {
-    if ((await ctx.localDb.get('deviceLink:migrated').catch(() => null))?.value) return
-    // Already on a personal base (fresh device-link install) - nothing to move.
-    if (await ps.exists(ctx)) { await ctx.localDb.put('deviceLink:migrated', { at: Date.now(), from: null }); return }
-    const legacy = await privateMembership(ctx)
-    if (!legacy) { await ctx.localDb.put('deviceLink:migrated', { at: Date.now(), from: null }); return }
-    const base = ctx.bases.get(legacy.groupId)
-    if (!base) { _migrationChecked = false; return } // legacy base not mounted yet; retry next call
-    await base.update()
-    const days = []; const periods = []
-    for await (const { value } of base.view.createReadStream(DAY_RANGE)) if (value) days.push(value)
-    for await (const { value } of base.view.createReadStream(PERIOD_RANGE)) if (value) periods.push(value)
-    await ps.enable(ctx)
-    for (const v of days) {
-      const nd = normDate(v.date); if (!nd) continue
-      const val = { date: nd.iso, createdBy: v.createdBy || pubkeyHex(ctx), createdAt: v.createdAt || Date.now(), deleted: !!v.deleted }
-      if (v.flow !== undefined) val.flow = v.flow
-      if (Array.isArray(v.symptoms)) val.symptoms = v.symptoms
-      if (Array.isArray(v.mood)) val.mood = v.mood
-      if (typeof v.notes === 'string') val.notes = v.notes
-      if (typeof v.bbt === 'number') val.bbt = v.bbt
-      await ps.put(ctx, dayKey(nd.key), val)
+  if (_migrationPromise) return _migrationPromise
+  _migrationPromise = (async () => {
+    try {
+      if ((await ctx.localDb.get('deviceLink:migrated').catch(() => null))?.value) { _migrationChecked = true; return }
+      // Check locally instead of ps.exists(ctx) -> dl.start(), so cycle:status
+      // never blocks on Autobase.ready() at boot.
+      const boot = (await ctx.localDb.get('personalMeta:bootstrap').catch(() => null))?.value
+      if (boot) {
+        await ctx.localDb.put('deviceLink:migrated', { at: Date.now(), from: null })
+        _migrationChecked = true
+        return
+      }
+      const legacy = await privateMembership(ctx)
+      if (!legacy) {
+        await ctx.localDb.put('deviceLink:migrated', { at: Date.now(), from: null })
+        _migrationChecked = true
+        return
+      }
+      const base = ctx.bases.get(legacy.groupId)
+      if (!base) return // legacy base not mounted yet; retry next call
+      await base.update()
+      const days = []; const periods = []
+      for await (const { value } of base.view.createReadStream(DAY_RANGE)) if (value) days.push(value)
+      for await (const { value } of base.view.createReadStream(PERIOD_RANGE)) if (value) periods.push(value)
+      await ps.enable(ctx)
+      for (const v of days) {
+        const nd = normDate(v.date); if (!nd) continue
+        const val = { date: nd.iso, createdBy: v.createdBy || pubkeyHex(ctx), createdAt: v.createdAt || Date.now(), deleted: !!v.deleted }
+        if (v.flow !== undefined) val.flow = v.flow
+        if (Array.isArray(v.symptoms)) val.symptoms = v.symptoms
+        if (Array.isArray(v.mood)) val.mood = v.mood
+        if (typeof v.notes === 'string') val.notes = v.notes
+        if (typeof v.bbt === 'number') val.bbt = v.bbt
+        await ps.put(ctx, dayKey(nd.key), val)
+      }
+      for (const v of periods) {
+        const ns = normDate(v.start); if (!ns) continue
+        await ps.put(ctx, periodKey(ns.key), { start: ns.iso, end: v.end ?? null, createdBy: v.createdBy || pubkeyHex(ctx), createdAt: v.createdAt || Date.now(), deleted: !!v.deleted })
+      }
+      await ctx.localDb.put('deviceLink:migrated', { at: Date.now(), from: legacy.groupId, days: days.length, periods: periods.length })
+      _migrationChecked = true
+      await seedOwnerState(ctx) // publish this device's existing profile onto the personal base
+    } catch {
+      // transient failure - let a later call retry
+    } finally {
+      _migrationPromise = null
     }
-    for (const v of periods) {
-      const ns = normDate(v.start); if (!ns) continue
-      await ps.put(ctx, periodKey(ns.key), { start: ns.iso, end: v.end ?? null, createdBy: v.createdBy || pubkeyHex(ctx), createdAt: v.createdAt || Date.now(), deleted: !!v.deleted })
-    }
-    await ctx.localDb.put('deviceLink:migrated', { at: Date.now(), from: legacy.groupId, days: days.length, periods: periods.length })
-    await seedOwnerState(ctx) // publish this device's existing profile onto the personal base
-  } catch {
-    _migrationChecked = false // transient failure - let a later call retry
-  }
+  })()
+  return _migrationPromise
 }
 
 // Validate/normalize a 'YYYY-MM-DD' date to { iso, key(yyyymmdd) }. Fixed-width
@@ -570,8 +587,11 @@ function profileMetaFields (prof) {
 // so the added identity fields inherit that gate. createdAt is preserved across
 // updates so the row keeps its original timestamp.
 async function writeShareMeta (ctx, groupId, scope, prof, notes) {
+  const rec = (await ctx.localDb.get('groups:joined:' + groupId).catch(() => null))?.value
+  if (rec?.revoked) return
   let existing = null
   try { existing = await readRow(viewFor(ctx, groupId), 'share:meta') } catch {}
+  if (existing?.revoked) return
   const seederKeys = await shareSeederKeys(ctx, groupId)
   await putRow(ctx, groupId, 'share:meta', {
     ownerPubkey: pubkeyHex(ctx), scope,
@@ -744,11 +764,19 @@ async function writeProjection (ctx, groupId, scope, proj, dayRows, shareNotes) 
   // our own last write is in the view we compare against.
   const base = viewFor(ctx, groupId)
   await updateOrCarryOn(base, 2000)
+  // Re-check revoke after awaiting update so a concurrent share:revoke is never
+  // followed by fresh projection rows.
+  const rec = (await ctx.localDb.get('groups:joined:' + groupId).catch(() => null))?.value
+  if (rec?.revoked) return
+  const meta = (await base.view.get('share:meta').catch(() => null))?.value
+  if (meta?.revoked) return
+  const today = todayIso()
   let skipped = 0
   const putRow = async (c, g, key, value) => {
     let existing = null
     try { existing = (await base.view.get(key))?.value } catch {}
-    if (sameContent(existing, value)) { skipped++; return }
+    const stalePhase = key === phaseKey() && (!Number.isFinite(existing?.updatedAt) || isoOfMs(existing.updatedAt) !== today)
+    if (!stalePhase && sameContent(existing, value)) { skipped++; return }
     await putRowSigned(c, g, key, value)
   }
   try {
@@ -1622,7 +1650,7 @@ const methods = {
     if (!live && !(await isInferredStart(ctx, ns.iso))) throw new Error('period not found')
     if (live) await privPut(ctx, periodKey(ns.key), { ...existing, deleted: true })
     let cleared = 0
-    if (!keepDays) cleared = await clearFlowAcross(ctx, ns.iso, live ? existing.end : null)
+    if (!keepDays && live) cleared = await clearFlowAcross(ctx, ns.iso, existing.end)
     // Clearing the first day of an inferred run is not enough on its own: the day
     // after it then becomes the start. Walk the whole run.
     if (!keepDays && !live) {
@@ -1856,7 +1884,7 @@ const methods = {
       let metaRevoked = false
       if (base) {
         try {
-          await base.update()
+          await updateOrCarryOn(base)
           metaRevoked = !!(await base.view.get('share:meta'))?.value?.revoked
           for await (const { value } of base.view.createReadStream(MEMBER_RANGE)) {
             if (value && value.pubkey && value.pubkey !== self && !value.deleted) {
@@ -1898,15 +1926,20 @@ const methods = {
     // is success, not an error.
     const m = (await membershipsByKind(ctx, 'shared-out')).find((x) => x.groupId === groupId)
     if (!m) return { ok: true, already: true }
-    if (m.revoked) return { ok: true, already: true }
+    if (m.revoked && !m.revokePending) return { ok: true, already: true }
     // Made on another device: only that one may write the tombstone. Mark the
     // row ended; that device writes it when the row reaches it.
-    if (!m.linked) { try { await revokeShareMeta(ctx, groupId) } catch {} }
+    let revokePending = false
+    if (!m.linked) {
+      try { await revokeShareMeta(ctx, groupId) } catch { revokePending = true }
+    }
     const rec = (await ctx.localDb.get('groups:joined:' + groupId))?.value || m
-    const next = { ...rec, revoked: true, revokedAt: Date.now() }
+    const next = { ...rec, revoked: true, revokedAt: rec.revokedAt || Date.now() }
+    if (revokePending) next.revokePending = true
+    else delete next.revokePending
     await ctx.localDb.put('groups:joined:' + groupId, next)
     const row = await shareSync.writeRow(ctx, SHARE_OUT, next)
-    return { ok: true, revoked: true, pending: !!m.linked, sentToOtherDevices: !!row }
+    return { ok: true, revoked: true, pending: !!m.linked || revokePending, sentToOtherDevices: !!row }
   },
 
   // End a share made on another of this person's devices and make a new one
@@ -1953,11 +1986,22 @@ const methods = {
     // that degrades pairing as bases accumulate (proposal 2026-07-09-swarm-topic-accumulation).
     // Device linking (link:join) keeps the default announce:true (own devices stay
     // mutually discoverable).
+    const before = new Map((await membershipsByKind(ctx, 'shared-in')).map((x) => [x.groupId, x]))
     const r = await ctx.joinGroup({ inviteKey: inviteKey.trim(), announce: false })
     await tagKind(ctx, r.groupId, 'shared-in')
+    const prev = before.get(r.groupId)
+    let rec = (await ctx.localDb.get('groups:joined:' + r.groupId))?.value
+    if (rec && prev) {
+      const merged = { ...rec }
+      if (prev.linked) merged.linked = true
+      if (prev.rejoined) merged.rejoined = true
+      if (prev.joinedBy) merged.joinedBy = prev.joinedBy
+      if (prev.joinedAt) merged.joinedAt = prev.joinedAt
+      await ctx.localDb.put('groups:joined:' + r.groupId, merged)
+      rec = merged
+    }
     // Tell this person's other devices. Leaving is for good on every device, so
     // joining again after leaving keeps the share on this device only.
-    const rec = (await ctx.localDb.get('groups:joined:' + r.groupId))?.value
     if (rec && rec.linked) {
       // Already open here from another device's row; nothing to write.
     } else if (rec && (await shareSync.getRow(ctx, SHARE_IN, r.groupId))?.left) {
@@ -1967,7 +2011,7 @@ const methods = {
     }
     // Tell the owner who joined (best-effort; may be too early if we are not yet a
     // writer - partner:view + member:publish re-attempt once writable).
-    await publishMember(ctx, r.groupId).catch(() => {})
+    if (!rec || !rec.linked) await publishMember(ctx, r.groupId).catch(() => {})
     // core's joinGroup looks the owner up again until connected (peerloom-core #28)
     return { groupId: r.groupId }
   },
@@ -2067,7 +2111,16 @@ const methods = {
     await ctx.destroyGroup(groupId).catch(() => {})
     const r = await ctx.joinGroup({ inviteKey: reencodeInvite(m), announce: false, namespace: groupId + ':r' + attempt })
     await tagKind(ctx, r.groupId, 'shared-in')
-    await publishMember(ctx, r.groupId).catch(() => {})
+    const rec = (await ctx.localDb.get('groups:joined:' + r.groupId))?.value
+    if (rec) {
+      const merged = { ...rec }
+      if (m.linked) merged.linked = true
+      if (m.rejoined) merged.rejoined = true
+      if (m.joinedBy) merged.joinedBy = m.joinedBy
+      if (m.joinedAt) merged.joinedAt = m.joinedAt
+      await ctx.localDb.put('groups:joined:' + r.groupId, merged)
+    }
+    if (!m.linked) await publishMember(ctx, r.groupId).catch(() => {})
     // core's joinGroup looks the owner up again until connected (peerloom-core #28)
     return { groupId: r.groupId, attempt }
   },
@@ -2097,10 +2150,14 @@ shareSync.configure({ refreshShares, revokeShareMeta })
 const wrapped = {}
 for (const name of Object.keys(methods)) {
   const fn = methods[name]
-  wrapped[name] = (args, ctx) => migrateIfNeeded(ctx).then(() => {
-    maybeSeedOwnerState(ctx).catch(() => {})
-    return fn(args, ctx)
-  })
+  if (name === 'data:erase') {
+    wrapped[name] = fn
+  } else {
+    wrapped[name] = (args, ctx) => migrateIfNeeded(ctx).then(() => {
+      maybeSeedOwnerState(ctx).catch(() => {})
+      return fn(args, ctx)
+    })
+  }
 }
 wrapped._resetMigrationForTest = _resetMigrationForTest
 

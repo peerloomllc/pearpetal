@@ -676,3 +676,40 @@ test('cycle:status counts only shared-in groups, not the private base', async ()
   assert.equal(s.partners, 0, 'a private base of your own is not a partner share')
   await engine.close()
 })
+
+test('share:revoke tombstone is not overwritten by profile:set or day:set', async () => {
+  const { engine, call } = driver()
+  await call('init', {})
+  await call('cycle:create', {})
+  const { groupId } = await call('share:create', { scope: 'phase' })
+  await call('share:revoke', { groupId })
+  await call('profile:set', { displayName: 'Updated Name' })
+  await call('day:set', { date: todayIso(), flow: 'medium' })
+  const base = engine.bases.get(groupId)
+  await base.update()
+  const meta = (await base.view.get('share:meta'))?.value
+  assert.equal(meta?.revoked, true, 'revoked tombstone stays intact')
+  await engine.close()
+})
+
+test('writeProjection refreshes phase:current.updatedAt on a new day even when phase and dayOfCycle match', async () => {
+  const { signValue } = require('@peerloom/core/records')
+  const { engine, call } = driver()
+  await call('init', {})
+  await call('cycle:create', {})
+  const { groupId } = await call('share:create', { scope: 'phase' })
+  const base = engine.bases.get(groupId)
+  await base.update()
+  const before = (await base.view.get('phase:current'))?.value
+  // Backdate phase:current to 28 days ago with identical phase and dayOfCycle.
+  const oldTs = Date.now() - 28 * 86400_000
+  const stale = signValue({ phase: before.phase, dayOfCycle: before.dayOfCycle, pubkey: before.pubkey, updatedAt: oldTs }, engine.identity.secretKey)
+  await engine.append(groupId, { type: 'put', key: 'phase:current', value: stale })
+  await base.update()
+  // Trigger refreshShares via a day edit that keeps phase/dayOfCycle unchanged.
+  await call('day:set', { date: addDays(todayIso(), -2), notes: 'ping' })
+  await base.update()
+  const after = (await base.view.get('phase:current'))?.value
+  assert.ok(after.updatedAt > oldTs, 'phase:current.updatedAt was refreshed to today')
+  await engine.close()
+})
