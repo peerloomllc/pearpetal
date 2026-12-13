@@ -40,7 +40,7 @@ export default class ErrorBoundary extends Component {
           PearPetal hit a problem drawing this screen. Your cycle data is safe on this phone and nothing has been deleted.
         </div>
         <button
-          onClick={() => { try { window.location.reload() } catch { this.setState({ error: null }) } }}
+          onClick={() => this.setState({ error: null })}
           style={{ appearance: 'none', border: 'none', borderRadius: radius.xl, padding: `${spacing.md}px ${spacing.lg}px`, background: colors.primary, color: colors.text.onPrimary, fontSize: 15, fontWeight: 600, fontFamily: FONT }}
         >
           Reload the app

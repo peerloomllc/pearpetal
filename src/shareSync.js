@@ -152,13 +152,18 @@ async function syncOnce (ctx) {
         await putRec(ctx, row.groupId, { ...rec, ...want, ...(row.revokedAt ? { revokedAt: row.revokedAt } : {}) })
         try { ctx.emit('group:updated', { groupId: row.groupId }) } catch {}
       }
-    } else if (row.revoked && !rec.revoked) {
-      // Ended on another device: this one made the share, so it writes the
-      // tombstone the partner sees.
-      try { await hooks.revokeShareMeta(ctx, row.groupId) } catch {}
-      await putRec(ctx, row.groupId, { ...rec, revoked: true, revokedAt: row.revokedAt || Date.now() })
-      mark('share:ended elsewhere', { gid: row.groupId.slice(0, 8) })
-      try { ctx.emit('group:updated', { groupId: row.groupId }) } catch {}
+    } else if (row.revoked && (!rec.revoked || rec.revokePending)) {
+      // Ended on another device (or a prior tombstone write failed): this one
+      // made the share, so it writes the tombstone the partner sees. Only mark
+      // revoked once the tombstone write succeeds so transient failures retry.
+      try {
+        await hooks.revokeShareMeta(ctx, row.groupId)
+        const next = { ...rec, revoked: true, revokedAt: row.revokedAt || rec.revokedAt || Date.now() }
+        delete next.revokePending
+        await putRec(ctx, row.groupId, next)
+        mark('share:ended elsewhere', { gid: row.groupId.slice(0, 8) })
+        try { ctx.emit('group:updated', { groupId: row.groupId }) } catch {}
+      } catch {}
     }
   }
 

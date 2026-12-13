@@ -70,3 +70,10 @@ const seedingTimer = setInterval(() => {
   clearInterval(seedingTimer)
   try { require('./seeders').getSeeding(engine).start() } catch {}
 }, 1000)
+if (typeof engine.close === 'function') {
+  const origClose = engine.close.bind(engine)
+  engine.close = async () => {
+    clearInterval(seedingTimer)
+    return origClose()
+  }
+}

@@ -69,6 +69,14 @@ function getSeeding (engine) {
       },
     })
     instances.set(engine, s)
+    if (typeof engine.close === 'function') {
+      const origClose = engine.close.bind(engine)
+      engine.close = async () => {
+        try { await s.close() } catch {}
+        instances.delete(engine)
+        return origClose()
+      }
+    }
   }
   return s
 }

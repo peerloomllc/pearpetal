@@ -238,3 +238,17 @@ test('a single logged bleeding day is one day, not an ongoing period', async (t)
   assert.equal(row.end, '2026-06-10', 'one day, with an end, not an open span')
   assert.equal(row.inferred, true)
 })
+
+test('removing an inferred period longer than avgPeriodLength clears every day in the run', async (t) => {
+  const A = driver()
+  t.after(async () => { try { await A.engine.close() } catch {} cleanup() })
+  await A.call('init', {})
+  await A.call('cycle:create', {})
+  const days = ['2026-06-01', '2026-06-02', '2026-06-03', '2026-06-04', '2026-06-05', '2026-06-06', '2026-06-07', '2026-06-08']
+  for (const d of days) await A.call('day:set', { date: d, flow: 'medium' })
+
+  const del = await A.call('period:delete', { start: '2026-06-01' })
+  assert.equal(del.ok, true)
+  assert.equal(del.cleared, 8, 'all eight days stopped bleeding')
+  assert.deepEqual(await A.call('period:getAll', {}), [], 'no tail period remains')
+})

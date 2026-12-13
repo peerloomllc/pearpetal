@@ -66,7 +66,7 @@ function collapse (samples, today) {
   const list = Array.isArray(samples) ? samples : []
   if (list.length > MAX_SAMPLES) stats.overflow = list.length - MAX_SAMPLES
 
-  for (const s of list.slice(0, MAX_SAMPLES)) {
+  for (const s of list.slice(-MAX_SAMPLES)) {
     if (!s || !isIsoDate(s.date)) { stats.invalid++; continue }
     if (today && s.date > today) { stats.future++; continue }
     const entry = byDate.get(s.date) || {}

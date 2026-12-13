@@ -60,7 +60,7 @@ const bgFor = (t: string) => SHELL_BG[t] || SHELL_BG.dark
 
 // --- worklet + IPC (module-scoped so it survives remounts) -----------------
 let _worklet: any = null
-let _workletStarted = false
+let _startPromise: Promise<string | null> | null = null
 let _initError: string | null = null
 // Set once init has answered without error. iOS reports the app active at launch,
 // before init, and the foreground work sent then reached a worklet with no store:
@@ -145,18 +145,23 @@ async function cancelOurNotifications () {
 // Reconcile the OS-scheduled notifications with the worklet's current schedule.
 // request=true is passed only from an explicit user opt-in so the OS prompt fires
 // then and not on a background resync.
+let _notifSyncGen = 0
 async function syncNotifications (opts: { request?: boolean } = {}): Promise<{ enabled: boolean; granted: boolean; scheduled: number }> {
+  const gen = ++_notifSyncGen
   let prefs: any = {}
   try { prefs = (await callRaw('notifications:get'))?.result || {} } catch {}
+  if (gen !== _notifSyncGen) return { enabled: !!prefs.enabled, granted: false, scheduled: 0 }
   await cancelOurNotifications() // always clear ours first (a clean reschedule)
-  if (!prefs.enabled) return { enabled: false, granted: false, scheduled: 0 }
+  if (gen !== _notifSyncGen || !prefs.enabled) return { enabled: false, granted: false, scheduled: 0 }
   const granted = await ensureNotifSetup(!!opts.request)
-  if (!granted) return { enabled: true, granted: false, scheduled: 0 }
+  if (gen !== _notifSyncGen || !granted) return { enabled: true, granted: false, scheduled: 0 }
   let events: any[] = []
   try { events = (await callRaw('notifications:schedule'))?.result?.events || [] } catch {}
+  if (gen !== _notifSyncGen) return { enabled: true, granted: true, scheduled: 0 }
   const now = Date.now()
   let scheduled = 0
   for (const e of events) {
+    if (gen !== _notifSyncGen) break
     const [y, m, d] = String(e.dateIso).split('-').map(Number)
     if (!y || !m || !d) continue
     const when = new Date(y, m - 1, d, e.hour ?? 9, e.minute ?? 0, 0, 0) // local time on that date
@@ -182,63 +187,68 @@ async function syncNotifications (opts: { request?: boolean } = {}): Promise<{ e
   return { enabled: true, granted: true, scheduled }
 }
 
-async function startWorklet (): Promise<string | null> {
-  if (_workletStarted) return _initError
-  _workletStarted = true
-  const asset = Asset.fromModule(
-    Platform.OS === 'ios' ? require('../assets/bare-ios.bundle') : require('../assets/bare-universal.bundle')
-  )
-  await asset.downloadAsync()
-  const bundle = await FileSystem.readAsStringAsync(asset.localUri!, { encoding: FileSystem.EncodingType.Base64 })
+function startWorklet (): Promise<string | null> {
+  if (_startPromise) return _startPromise
+  _startPromise = (async () => {
+    const asset = Asset.fromModule(
+      Platform.OS === 'ios' ? require('../assets/bare-ios.bundle') : require('../assets/bare-universal.bundle')
+    )
+    await asset.downloadAsync()
+    const bundle = await FileSystem.readAsStringAsync(asset.localUri!, { encoding: FileSystem.EncodingType.Base64 })
 
-  _worklet = new Worklet()
-  await _worklet.start('/app.bundle', b4a.from(bundle, 'base64'))
+    _worklet = new Worklet()
+    await _worklet.start('/app.bundle', b4a.from(bundle, 'base64'))
 
-  let buffer = ''
-  _worklet.IPC.on('data', (chunk: any) => {
-    buffer += b4a.toString(chunk)
-    let nl
-    while ((nl = buffer.indexOf('\n')) !== -1) {
-      const line = buffer.slice(0, nl)
-      buffer = buffer.slice(nl + 1)
-      if (!line) continue
+    let buffer = ''
+    _worklet.IPC.on('data', (chunk: any) => {
+      buffer += b4a.toString(chunk)
+      let nl
+      while ((nl = buffer.indexOf('\n')) !== -1) {
+        const line = buffer.slice(0, nl)
+        buffer = buffer.slice(nl + 1)
+        if (!line) continue
+        try {
+          const msg = JSON.parse(line)
+          if (msg.id != null && _pending.has(msg.id)) { _pending.get(msg.id)!(msg); _pending.delete(msg.id) }
+          else if (msg.event) emitEvent(msg.event, msg.data)
+        } catch {}
+      }
+    })
+
+    // Corestore lives under the app's document directory (file:// stripped).
+    const dataDir = FileSystem.documentDirectory!.replace(/^file:\/\//, '').replace(/\/$/, '')
+    // Keep the private cycle log out of iCloud Backup. iOS backs up Documents by
+    // DEFAULT, so without this every logged day, flow, symptom, note and BBT is
+    // eligible to leave the phone in the device backup - while onboarding promises
+    // it does not. The store is `<dataDir>/pearpetal/store` (@peerloom/core
+    // engine.js), so the flag goes on `<dataDir>/pearpetal` and covers everything
+    // beneath it. Create the directory FIRST so the flag is set before any data
+    // lands in it, and re-assert on every launch (the flag lives in the filesystem,
+    // and a restore onto a new device starts it out unset). Android does the same
+    // job declaratively - see plugins/with-android-backup-exclusion.js.
+    try {
+      await FileSystem.makeDirectoryAsync(FileSystem.documentDirectory! + APP_STORE_DIR, { intermediates: true })
+    } catch {} // already exists is the normal case
+    await excludeFromBackup(`${dataDir}/${APP_STORE_DIR}`)
+    const initRes = await callRaw('init', { dataDir })
+    _initDone = !initRes?.error
+    // DIAGNOSTIC (iOS engine-init bug 2026-07-07): callRaw never rejects, so an init
+    // failure is otherwise swallowed. Persist it so it can be pulled off-device.
+    if (initRes?.error) {
+      _initError = `dataDir=${dataDir}\n${String(initRes.error)}`
       try {
-        const msg = JSON.parse(line)
-        if (msg.id != null && _pending.has(msg.id)) { _pending.get(msg.id)!(msg); _pending.delete(msg.id) }
-        else if (msg.event) emitEvent(msg.event, msg.data)
+        await FileSystem.writeAsStringAsync(
+          FileSystem.documentDirectory! + 'init-error.txt',
+          `platform=${Platform.OS}\n${_initError}\n`
+        )
       } catch {}
     }
+    return _initError
+  })().catch((err) => {
+    _startPromise = null
+    throw err
   })
-
-  // Corestore lives under the app's document directory (file:// stripped).
-  const dataDir = FileSystem.documentDirectory!.replace(/^file:\/\//, '').replace(/\/$/, '')
-  // Keep the private cycle log out of iCloud Backup. iOS backs up Documents by
-  // DEFAULT, so without this every logged day, flow, symptom, note and BBT is
-  // eligible to leave the phone in the device backup - while onboarding promises
-  // it does not. The store is `<dataDir>/pearpetal/store` (@peerloom/core
-  // engine.js), so the flag goes on `<dataDir>/pearpetal` and covers everything
-  // beneath it. Create the directory FIRST so the flag is set before any data
-  // lands in it, and re-assert on every launch (the flag lives in the filesystem,
-  // and a restore onto a new device starts it out unset). Android does the same
-  // job declaratively - see plugins/with-android-backup-exclusion.js.
-  try {
-    await FileSystem.makeDirectoryAsync(FileSystem.documentDirectory! + APP_STORE_DIR, { intermediates: true })
-  } catch {} // already exists is the normal case
-  await excludeFromBackup(`${dataDir}/${APP_STORE_DIR}`)
-  const initRes = await callRaw('init', { dataDir })
-  _initDone = !initRes?.error
-  // DIAGNOSTIC (iOS engine-init bug 2026-07-07): callRaw never rejects, so an init
-  // failure is otherwise swallowed. Persist it so it can be pulled off-device.
-  if (initRes?.error) {
-    _initError = `dataDir=${dataDir}\n${String(initRes.error)}`
-    try {
-      await FileSystem.writeAsStringAsync(
-        FileSystem.documentDirectory! + 'init-error.txt',
-        `platform=${Platform.OS}\n${_initError}\n`
-      )
-    } catch {}
-  }
-  return _initError
+  return _startPromise
 }
 export async function ensureBackendStarted () { await startWorklet() }
 
@@ -251,10 +261,11 @@ export async function ensureBackendStarted () { await startWorklet() }
 async function restartWorklet (): Promise<string | null> {
   try { _worklet?.terminate() } catch {}
   _worklet = null
-  _workletStarted = false
+  _startPromise = null
   _initError = null
   _initDone = false
   // Nothing in flight can be answered by a worklet that no longer exists.
+  for (const cb of _pending.values()) cb({ error: 'engine restarted' })
   _pending.clear()
   return startWorklet()
 }
@@ -438,12 +449,22 @@ export default function Shell () {
   const [locked, setLocked] = useState(false)
   const [unlocking, setUnlocking] = useState(false)
   const lockOnRef = useRef(false)
+  const lockedRef = useRef(false)
+  const needsAuthRef = useRef(false)
+  const unlockingRef = useRef(false)
+  const activePickersRef = useRef(0)
   const leftAt = useRef(0)
   const [shellTheme, setShellTheme] = useState('dark') // pre-paint bg; the WebView corrects it via shell:theme
   const webViewLoaded = useRef(false)
   const pendingDeeplink = useRef<string | null>(null)
   const canBackRef = useRef(false)
   const insets = useSafeAreaInsets()
+
+  const setLockedState = (v: boolean) => { lockedRef.current = v; setLocked(v) }
+  const withPicker = async <T,>(fn: () => Promise<T>): Promise<T> => {
+    activePickersRef.current++
+    try { return await fn() } finally { activePickersRef.current-- }
+  }
 
   useEffect(() => { _webViewRef = webViewRef })
 
@@ -461,26 +482,35 @@ export default function Shell () {
         return
       }
       if (cancelled) return
-      setLockOn(true); lockOnRef.current = true; setLocked(true)
-      const r = await promptUnlock()
-      if (!cancelled && r.ok) setLocked(false)
+      setLockOn(true); lockOnRef.current = true
+      needsAuthRef.current = true; setLockedState(true)
+      unlockingRef.current = true; setUnlocking(true)
+      try {
+        const r = await promptUnlock()
+        if (!cancelled && r.ok) { needsAuthRef.current = false; setLockedState(false) }
+      } finally {
+        unlockingRef.current = false
+        if (!cancelled) setUnlocking(false)
+      }
     })()
     return () => { cancelled = true }
   }, [])
 
   const tryUnlock = async () => {
-    if (unlocking) return
+    if (unlockingRef.current) return
+    unlockingRef.current = true
     setUnlocking(true)
     try {
       // Same safety valve: if the phone can no longer authenticate at all, let
       // them in and switch the lock off rather than strand them.
       if (!(await canAuthenticate())) {
         await AsyncStorage.setItem(LOCK_KEY, '0').catch(() => {})
-        setLockOn(false); lockOnRef.current = false; setLocked(false)
+        setLockOn(false); lockOnRef.current = false
+        needsAuthRef.current = false; setLockedState(false)
         return
       }
-      if ((await promptUnlock()).ok) setLocked(false)
-    } finally { setUnlocking(false) }
+      if ((await promptUnlock()).ok) { needsAuthRef.current = false; setLockedState(false) }
+    } finally { unlockingRef.current = false; setUnlocking(false) }
   }
 
   const injectInsets = () => {
@@ -575,14 +605,19 @@ export default function Shell () {
       if (lockOnRef.current) {
         if (s === 'background' || s === 'inactive') {
           if (leftAt.current === 0) leftAt.current = Date.now()
-          setLocked(true)
+          setLockedState(true)
         } else if (s === 'active') {
           const awayMs = leftAt.current ? Date.now() - leftAt.current : 0
           leftAt.current = 0
           // Under the grace period this was a share sheet or a photo picker, not
-          // the person putting the phone down. Drop the cover without a prompt.
-          if (awayMs < LOCK_GRACE_MS) setLocked(false)
-          else tryUnlock()
+          // the person putting the phone down. Drop the cover only if already
+          // authenticated; otherwise keep LockCover up until they unlock.
+          if (awayMs >= LOCK_GRACE_MS) {
+            needsAuthRef.current = true
+            tryUnlock()
+          } else if (!needsAuthRef.current) {
+            setLockedState(false)
+          }
         }
       }
       if (Platform.OS !== 'android') return
@@ -592,7 +627,7 @@ export default function Shell () {
       } else if (s === 'active') {
         const bgMs = _backgroundedAt ? Date.now() - _backgroundedAt : 0
         _backgroundedAt = 0
-        if (bgMs >= WEBVIEW_RECOVERY_MIN_BG_MS && WebViewRecovery?.terminateRenderer) {
+        if (bgMs >= WEBVIEW_RECOVERY_MIN_BG_MS && activePickersRef.current === 0 && WebViewRecovery?.terminateRenderer) {
           WebViewRecovery.terminateRenderer().catch(() => {})
         }
       }
@@ -608,16 +643,23 @@ export default function Shell () {
     return () => sub.remove()
   }, [])
 
-  // Deep-link invite delivery (buffer until the WebView has mounted).
+  // Deep-link invite delivery (buffer until the WebView has mounted and unlocked).
   useEffect(() => {
     const deliver = (url: string) => {
-      if (webViewLoaded.current) emitEvent('deeplink:invite', { url })
+      if (webViewLoaded.current && !lockedRef.current) emitEvent('deeplink:invite', { url })
       else pendingDeeplink.current = url
     }
     Linking.getInitialURL().then((url) => { if (url && INVITE_RE.test(url)) deliver(url) })
     const sub = Linking.addEventListener('url', ({ url }) => { if (INVITE_RE.test(url)) deliver(url) })
     return () => sub.remove()
   }, [])
+
+  useEffect(() => {
+    if (!locked && webViewLoaded.current && pendingDeeplink.current) {
+      emitEvent('deeplink:invite', { url: pendingDeeplink.current })
+      pendingDeeplink.current = null
+    }
+  }, [locked])
 
   const reply = (id: number, result: any) =>
     webViewRef.current?.injectJavaScript(`window.__pearResponse(${JSON.stringify({ id, result: result ?? null })}); true;`)
@@ -631,7 +673,7 @@ export default function Shell () {
     try {
       switch (method) {
         case 'shell:share': {
-          const res = await Share.share({ message: args?.text ?? '', title: args?.title ?? '' })
+          const res = await withPicker(() => Share.share({ message: args?.text ?? '', title: args?.title ?? '' }))
           return reply(id, { ok: res.action !== Share.dismissedAction })
         }
         case 'shell:openUrl': {
@@ -678,7 +720,7 @@ export default function Shell () {
             const SAF = (FileSystem as any).StorageAccessFramework
             if (SAF) {
               const baseName = filename.replace(/\.json$/i, '')
-              const perm = await SAF.requestDirectoryPermissionsAsync()
+              const perm = await withPicker<any>(() => SAF.requestDirectoryPermissionsAsync())
               if (!perm.granted) return reply(id, { ok: false, canceled: true })
               // Overwrite an existing same-name backup in the chosen folder rather
               // than piling up "pearpetal-backup (1).json"; createFileAsync always
@@ -696,11 +738,11 @@ export default function Shell () {
           }
           const path = FileSystem.cacheDirectory + filename
           await FileSystem.writeAsStringAsync(path, contents, { encoding: FileSystem.EncodingType.UTF8 })
-          if (await Sharing.isAvailableAsync()) await Sharing.shareAsync(path, { mimeType: 'application/json', dialogTitle: 'Save your PearPetal backup' })
+          if (await Sharing.isAvailableAsync()) await withPicker(() => Sharing.shareAsync(path, { mimeType: 'application/json', dialogTitle: 'Save your PearPetal backup' }))
           return reply(id, { ok: true })
         }
         case 'shell:import': {
-          const res = await DocumentPicker.getDocumentAsync({ type: 'application/json', copyToCacheDirectory: true })
+          const res = await withPicker(() => DocumentPicker.getDocumentAsync({ type: 'application/json', copyToCacheDirectory: true }))
           if (res.canceled || !res.assets?.[0]?.uri) return reply(id, { json: null })
           const json = await FileSystem.readAsStringAsync(res.assets[0].uri, { encoding: FileSystem.EncodingType.UTF8 })
           return reply(id, { json })
@@ -728,7 +770,7 @@ export default function Shell () {
           // Files are the PRIMARY health-import path (DECISIONS.md 2026-07-30):
           // a file the user picked needs no permission, no vendor and no network,
           // so it works on every store and every ROM.
-          const res = await DocumentPicker.getDocumentAsync({ type: '*/*', copyToCacheDirectory: true })
+          const res = await withPicker(() => DocumentPicker.getDocumentAsync({ type: '*/*', copyToCacheDirectory: true }))
           if (res.canceled || !res.assets?.[0]?.uri) return reply(id, { ok: false, reason: 'cancelled' })
           const asset = res.assets[0]
           // Apple's export.xml routinely runs to hundreds of megabytes, nearly all
@@ -786,25 +828,39 @@ export default function Shell () {
           // install rather than one that thinks it has a cycle it cannot open.
           const w = await callRaw('data:erase', {})
           const erased = !(w && w.error)
-          // Best effort, and deliberately after the fact. Reclaims the disk and
-          // is what makes "erased" true on the filesystem as well as in the app.
           let filesGone = false
-          try {
-            await FileSystem.deleteAsync(FileSystem.documentDirectory + APP_STORE_DIR, { idempotent: true })
-            filesGone = true
-          } catch {}
-          // Our own shell preferences: the theme and the app lock.
-          try { await AsyncStorage.clear() } catch {}
-          lockOnRef.current = false; setLockOn(false); setLocked(false)
+          if (erased) {
+            // Disarm any scheduled OS reminders so cycle alerts stop firing after erase.
+            _notifSyncGen++
+            await cancelOurNotifications()
+            // Best effort, and deliberately after the fact. Reclaims the disk and
+            // is what makes "erased" true on the filesystem as well as in the app.
+            try {
+              await FileSystem.deleteAsync(FileSystem.documentDirectory + APP_STORE_DIR, { idempotent: true })
+              filesGone = true
+            } catch {}
+            // Our own shell preferences: the theme and the app lock.
+            try { await AsyncStorage.clear() } catch {}
+            lockOnRef.current = false; setLockOn(false)
+            needsAuthRef.current = false; setLockedState(false)
+          }
           reply(id, { ok: erased, filesGone, reason: w?.error || null })
           if (erased) {
             // Answer FIRST, so the UI can show that it worked, then rebuild
             // underneath it. The worklet must be up before the WebView remounts,
             // or the fresh UI's very first call goes to nothing and sits there
             // until it times out.
-            await restartWorklet()
-            webViewLoaded.current = false
-            setWebViewGen((g) => g + 1)
+            try {
+              const initErr = await restartWorklet()
+              if (initErr) {
+                setHtml(errorHtml(initErr))
+              } else {
+                webViewLoaded.current = false
+                setWebViewGen((g) => g + 1)
+              }
+            } catch (e: any) {
+              setHtml(errorHtml('shell restart failed: ' + (e?.message ?? String(e))))
+            }
           }
           return
         }
@@ -829,7 +885,7 @@ export default function Shell () {
           await AsyncStorage.setItem(LOCK_KEY, want ? '1' : '0').catch(() => {})
           lockOnRef.current = want
           setLockOn(want)
-          if (!want) { setLocked(false); leftAt.current = 0 }
+          if (!want) { needsAuthRef.current = false; setLockedState(false); leftAt.current = 0 }
           return reply(id, { enabled: want, available: true })
         }
         case 'shell:theme': {
@@ -854,7 +910,7 @@ export default function Shell () {
   const onLoad = () => {
     webViewLoaded.current = true
     injectInsets()
-    if (pendingDeeplink.current) {
+    if (pendingDeeplink.current && !lockedRef.current) {
       emitEvent('deeplink:invite', { url: pendingDeeplink.current })
       pendingDeeplink.current = null
     }
