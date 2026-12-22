@@ -311,6 +311,7 @@ test('the partner screen reports the connection, and a new day re-sends', async 
   // Both connection actions run against a live swarm without breaking it.
   assert.deepEqual(await V.call('sync:now'), { ok: true })
   assert.deepEqual(await V.call('sync:now', { rebuild: true }), { ok: true })
-  assert.deepEqual(await V.call('app:foreground', { bgMs: 60000, platform: 'ios' }), { bounced: true })
+  // An iPhone closes and reopens them itself (src/iosSleep.js).
+  assert.deepEqual(await V.call('app:foreground', { bgMs: 60000, platform: 'ios' }), { bounced: false })
   await waitFor('the viewer reconnects after the rebuild', async () => (await V.call('partner:view', { groupId })).connected)
 })
