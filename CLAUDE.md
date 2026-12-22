@@ -83,10 +83,8 @@ scripts rather than calling `gradlew` or `xcodebuild` directly:
 - `scripts/android-debug-install.sh [pixel|tcl|<serial>]` - JS bundles ->
   `expo prebuild --clean` -> `assembleDebug` -> install. Debug installs as
   `com.pearpetal.debug` and is standalone (no Metro).
-- `scripts/ios-dev-install.sh` - build + archive on the Mac mini, then install from
-  this Linux box via `ideviceinstaller` over USB. `devicectl install` fails
-  "Authorization required" over the wireless CoreDevice link, and screenshot/launch
-  need a mounted Developer Disk Image, so USB + ideviceinstaller is the working path.
+- `scripts/ios-dev-install.sh` - build + archive on the Mac mini, then install and
+  launch with `devicectl` on the iPhone SE plugged into it.
 - `scripts/release.sh` and `scripts/ios-appstore.sh` - the release channels.
 
 Universal Links are decided at PREBUILD time: `with-ios-no-associated-domains`
