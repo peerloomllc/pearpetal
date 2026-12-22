@@ -58,6 +58,9 @@ if (typeof BareKit !== 'undefined') {
   engine.start()
 }
 
+// iPhones: go to sleep with the app, so iOS does not end it (src/iosSleep.js).
+if (typeof Bare !== 'undefined' && Bare.platform === 'ios') require('./iosSleep').sleepWithApp(Bare, () => engine.swarm)
+
 // Opt-in seeder (src/seeders.js, proposals/2026-10-14-opt-in-seeder.md). Started
 // once the engine has its swarm, which arrives with `init`. It stays idle until the
 // owner pairs a seeder or a partner share lists one.

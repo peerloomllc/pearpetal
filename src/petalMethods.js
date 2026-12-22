@@ -2083,9 +2083,10 @@ const methods = {
     const away = Number(bgMs) || 0
     let bounced = false
     // Android does not freeze the worklet the way iOS does, so its connections
-    // usually survive; rebuild there only once they are visibly all gone.
+    // usually survive; rebuild there only once they are visibly all gone. An iPhone
+    // closes and reopens them itself around a trip away (src/iosSleep.js).
     const conns = swarm?.connections?.size ?? 0
-    if (away >= SWARM_BOUNCE_MIN_BG_MS && !(platform === 'android' && conns > 0)) bounced = await bounceSwarm(swarm)
+    if (away >= SWARM_BOUNCE_MIN_BG_MS && platform !== 'ios' && !(platform === 'android' && conns > 0)) bounced = await bounceSwarm(swarm)
     else lookupNow(swarm)
     refreshSharesIfNewDay(ctx).catch(() => {})
     return { bounced }
