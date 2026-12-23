@@ -20,6 +20,8 @@ import PetalDial, { PregnancyDial, FlowerThumb, ThemeContext, isoDiff, addDaysIs
 import { FLOWER_KEYS, flowerLabel } from './flowers.js'
 import { shareCardExtras } from './shareCard.js'
 import { rebootAfterPaired } from './pairedReboot.js'
+import { whatsNew, boldParts } from './whatsNew.js'
+import RELEASE_NOTES from '../../whats-new.json'
 import { SCREENSHOT_SCENE, SCREENSHOT_ROUTE } from './screenshot-fixtures.js'
 
 const FLOWS = [
@@ -3393,6 +3395,60 @@ function DonationSheet ({ detected = false, onClose }) {
   )
 }
 
+// What's new (../proposals/2026-12-22-whats-new.md in the suite folder): the
+// notes since the last version this phone saw, once after an update, and every
+// version from About. whats-new.json is written by scripts/release.sh,
+// whatsNew.js decides what to show.
+const WHATS_NEW_KEY = 'pearpetal:whatsNewSeen'
+function readWhatsNew (used) {
+  if (SCREENSHOT_SCENE != null) return null
+  try {
+    const seen = localStorage.getItem(WHATS_NEW_KEY)
+    const next = whatsNew(RELEASE_NOTES, { version: APP_VERSION, seen, used })
+    if (!next.sections && next.seen) localStorage.setItem(WHATS_NEW_KEY, next.seen)
+    return next.sections
+  } catch { return null }
+}
+
+function NoteSections ({ sections }) {
+  return sections.map((s) => (
+    <div key={s.title}>
+      <div style={{ fontSize: 16, fontWeight: 600, textAlign: 'center', color: colors.primary, margin: `${spacing.md}px 0 ${spacing.sm}px` }}>{s.title}</div>
+      <ul style={{ margin: 0, paddingLeft: 20, color: colors.text.secondary, fontSize: 14, lineHeight: 1.5 }}>
+        {s.items.map((item, i) => (
+          <li key={i} style={{ marginBottom: spacing.sm }}>
+            {boldParts(item).map((p, j) => p.bold ? <span key={j} style={{ color: colors.text.primary, fontWeight: 600 }}>{p.text}</span> : p.text)}
+          </li>
+        ))}
+      </ul>
+    </div>
+  ))
+}
+
+function WhatsNewModal ({ sections, all = false, onClose }) {
+  useBackHandler(true, onClose)
+  // Seen once it is on screen.
+  useEffect(() => { try { localStorage.setItem(WHATS_NEW_KEY, APP_VERSION) } catch {} }, [])
+  return (
+    <div onClick={(e) => { if (e.target === e.currentTarget) onClose() }} style={{ position: 'fixed', inset: 0, zIndex: 60, background: 'rgba(0,0,0,0.75)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: spacing.xl }}>
+      <div role='dialog' aria-label="What's new in PearPetal" style={{ background: colors.surface.card, border: `1px solid ${colors.border}`, borderRadius: radius.xl, padding: spacing.xl, maxWidth: 360, width: '100%', maxHeight: '80vh', display: 'flex', flexDirection: 'column' }}>
+        <div style={{ fontSize: 20, fontWeight: 600, textAlign: 'center', color: colors.text.primary }}>What's new in PearPetal</div>
+        <div style={{ overflowY: 'auto', minHeight: 0, margin: `${spacing.sm}px 0 ${spacing.lg}px` }}>
+          {all
+            ? RELEASE_NOTES.map((e) => (
+              <div key={e.version} style={{ marginBottom: spacing.lg }}>
+                <div style={{ fontSize: 18, fontWeight: 600, textAlign: 'center', color: colors.text.primary, marginTop: spacing.md }}>{e.version}</div>
+                <NoteSections sections={e.sections} />
+              </div>
+            ))
+            : <NoteSections sections={sections} />}
+        </div>
+        <Btn onClick={onClose}>OK</Btn>
+      </div>
+    </div>
+  )
+}
+
 // Two-week donation nudge (suite pattern). Shown once ever; the caller gates it
 // off on iOS (App Store 3.1.1) and marks it shown as soon as it surfaces.
 function DonationReminderModal ({ open, onDonate, onDismiss }) {
@@ -3418,6 +3474,7 @@ function AboutScreen ({ onClose }) {
   // the scheme probe missed, always has a path. `detected` only decides whether the
   // sheet leads with a one-tap wallet handoff or the install list.
   const [donateSheet, setDonateSheet] = useState(null) // null | { detected }
+  const [allNotes, setAllNotes] = useState(false)
   const [open, setOpen] = useState(null)
   const toggle = (id) => setOpen((o) => (o === id ? null : id))
   const donateBTC = async () => {
@@ -3473,7 +3530,10 @@ function AboutScreen ({ onClose }) {
         </div>
       </AboutSection>
 
-      <div style={{ textAlign: 'center', color: colors.text.muted, fontSize: 13 }}>v{APP_VERSION}</div>
+      <div style={{ textAlign: 'center', color: colors.text.muted, fontSize: 13 }}>
+        v{APP_VERSION} · <button onClick={() => setAllNotes(true)} style={{ background: 'none', border: 'none', padding: '8px 4px', color: colors.primary, font: 'inherit', cursor: 'pointer' }}>What's new</button>
+      </div>
+      {allNotes && <WhatsNewModal all onClose={() => setAllNotes(false)} />}
 
       {donateSheet && <DonationSheet detected={donateSheet.detected} onClose={() => setDonateSheet(null)} />}
     </div>
@@ -3571,6 +3631,15 @@ export default function App () {
   const [notice, setNotice] = useState('')
   const [bootError, setBootError] = useState('')
   const [donateReminder, setDonateReminder] = useState(false)
+  // The notes to show after an update, or null. Decided once, by where the first
+  // start lands: a phone that was in use goes straight to its cycle.
+  const [newNotes, setNewNotes] = useState(null)
+  const notesRead = useRef(false)
+  useEffect(() => {
+    if (notesRead.current || mode === null || mode === 'error') return
+    notesRead.current = true
+    setNewNotes(readWhatsNew(mode === 'owner' || mode === 'viewer'))
+  }, [mode])
   // Removed on another of the person's devices (device:status), shown on the
   // main screen so a removed device does not look like it still saves.
   const [removedHere, setRemovedHere] = useState(false)
@@ -3830,7 +3899,9 @@ export default function App () {
      <BackContext.Provider value={backCtx}>
       <div style={showNav ? { paddingBottom: 'calc(64px + var(--pear-safe-bottom))' } : undefined}>{content}</div>
       {showNav && <BottomNav active={navActive} onTab={setScreen} tabs={navTabs} />}
-      <DonationReminderModal open={donateReminder} onDonate={() => { setDonateReminder(false); setScreen('about') }} onDismiss={() => setDonateReminder(false)} />
+      {/* Not over anything else that is open: it waits. */}
+      {newNotes && showNav && screen === 'main' && !periodSheet && !daySheet && !dialInfo && !flowerSheet && <WhatsNewModal sections={newNotes} onClose={() => setNewNotes(null)} />}
+      <DonationReminderModal open={donateReminder && !newNotes} onDonate={() => { setDonateReminder(false); setScreen('about') }} onDismiss={() => setDonateReminder(false)} />
       {periodSheet && <PeriodSheet defaultStart={pred?.known ? addDaysIso(todayIso(), -((pred.dayOfCycle || 1) - 1)) : todayIso()} onClose={() => setPeriodSheet(false)} onSaved={(start) => { setView('dial'); setDate(start <= todayIso() ? start : todayIso()); refresh() }} />}
       {/* A ref, not state: BottomSheet's close captures onClose at click time, so a
           state flag set in the same handler would still read stale here. */}
