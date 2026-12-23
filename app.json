@@ -114,6 +114,7 @@
         }
       ],
       "./plugins/with-ios-no-aps",
+      "./plugins/with-android-no-firebase",
       [
         "expo-notifications",
         {
@@ -128,7 +129,6 @@
       "./plugins/with-gradle-jvmargs",
       "./plugins/with-android-webview-recovery",
       "./plugins/with-android-backup-exclusion",
-      "./plugins/with-android-no-firebase",
       "./plugins/with-ios-healthkit",
       [
         "expo-local-authentication",
