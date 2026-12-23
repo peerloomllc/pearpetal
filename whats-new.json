@@ -1,0 +1,257 @@
+[
+  {
+    "version": "1.0.13",
+    "sections": [
+      {
+        "title": "Security",
+        "items": [
+          "App Lock can no longer be bypassed by cancelling the fingerprint or Face ID prompt or switching apps briefly.",
+          "Invite links now wait until you unlock the app before running.",
+          "Imported backup and Apple Health files are now cleaned up from temporary cache right after reading."
+        ]
+      },
+      {
+        "title": "Improvements",
+        "items": [
+          "Linking a second phone now finds your other device more reliably if it was not ready right away.",
+          "Importing a large Apple Health export now keeps your most recent history instead of dropping it for older records.",
+          "Improved light-mode contrast on the bottom navigation bar and the pregnancy dial.",
+          "Deleting a logged day or period now updates your scheduled reminders right away."
+        ]
+      },
+      {
+        "title": "Bug fixes",
+        "items": [
+          "Erasing your data now cancels all scheduled cycle reminders so they stop appearing on your lock screen.",
+          "Partner day counts no longer get stuck on the wrong day across cycles.",
+          "Deleting a long logged period now clears every day in the period instead of leaving leftover days behind.",
+          "Ending a partner share stays ended even if you update your profile, import data or change seeder settings at the same time.",
+          "Repairing a partner share on a linked phone no longer risks removing the share on the next sync.",
+          "Typing a note in the day editor and closing the sheet now saves your note reliably, and rapid symptom taps no longer revert.",
+          "Tapping \"Reload the app\" after a screen error now recovers cleanly instead of showing a blank error page.",
+          "Removing a device no longer freezes the screen if you tap outside the dialog while it is finishing.",
+          "Setup now shows an error message if creating a cycle fails, and keeps you on the reminders step if notification permission was denied.",
+          "Spending more than 20 seconds picking a backup or health file on Android no longer drops the import or export.",
+          "The Sharing screen no longer hangs waiting on an offline partner or clears your list during a brief connection hiccup."
+        ]
+      }
+    ]
+  },
+  {
+    "version": "1.0.12",
+    "sections": [
+      {
+        "title": "New features",
+        "items": [
+          "Partner shares now show up on all your linked phones. You can see them and end them from any phone, and days you log on any phone reach your partner.",
+          "On a phone that didn't make a share, you can now end it and make a fresh one there with the same settings. That phone then sends your partner's updates."
+        ]
+      },
+      {
+        "title": "Improvements",
+        "items": [
+          "Your linked devices now show their phone model as a name, so they're easy to tell apart.",
+          "Removing a device now asks you to confirm first, and the removed device is told it was removed.",
+          "A newly linked phone now gets your full cycle history, not just new entries.",
+          "A partner joining your share connects in seconds instead of sometimes waiting up to 10 minutes.",
+          "Connections are more reliable on tricky networks. If a direct connection fails for any reason, PearPetal switches to the relay.",
+          "Opening an invite or link while PearPetal is already open now goes straight to the right screen without reloading the app."
+        ]
+      },
+      {
+        "title": "Bug fixes",
+        "items": [
+          "After linking a new phone, it now goes straight to your cycle instead of staying on the setup screen until a restart.",
+          "An \"already tracking a cycle\" message now shows when you open a link on a phone that's already set up.",
+          "After you erase your data, PearPetal no longer keeps working in the background.",
+          "Removing one of your devices no longer risks leaving a newly linked phone behind."
+        ]
+      }
+    ]
+  },
+  {
+    "version": "1.0.11",
+    "sections": [
+      {
+        "title": "Privacy",
+        "items": [
+          "Google's Firebase code is gone from the Android app. PearPetal never used it, but tracker scanners flagged it. Now there is nothing for them to find",
+          "PearPetal asks for fewer permissions. It no longer requests storage, microphone or draw-over-other-apps access, and it no longer includes Google Play's install tracking"
+        ]
+      },
+      {
+        "title": "Bug fixes",
+        "items": [
+          "Fixed a rare problem that could stop PearPetal from saving or syncing in the background"
+        ]
+      }
+    ]
+  },
+  {
+    "version": "1.0.10",
+    "sections": [
+      {
+        "title": "New features",
+        "items": [
+          "Add a seeder. A seeder is a small program you run on your own computer or home server, or one run by someone you trust. It keeps your phones in sync even when they aren't online at the same time. It's off unless you turn it on, and you'll find it in Settings under Your data.",
+          "Choose for each partner share whether it uses your seeder, so a partner can catch up even when your phone is offline.",
+          "Choose whether your seeder shows PearPetal's name, so you can tell what it's holding."
+        ]
+      },
+      {
+        "title": "Improvements",
+        "items": [
+          "The seeder's list of shares shows who each one is with and when it started, the same way the Share tab does.",
+          "Stop using a seeder at any time. Your data is removed from it after a 7-day wait."
+        ]
+      },
+      {
+        "title": "Security",
+        "items": [
+          "A seeder holds only an encrypted copy and can never read your cycle log or what you share. Before you add one, PearPetal shows exactly what its owner can see."
+        ]
+      }
+    ]
+  },
+  {
+    "version": "1.0.9",
+    "sections": [
+      {
+        "title": "New features",
+        "items": [
+          "See whether you're connected to your partner's phone, and when their app last sent you an update.",
+          "A \"Check for updates\" button on your partner's cycle screen."
+        ]
+      },
+      {
+        "title": "Improvements",
+        "items": [
+          "Your partner's cycle day now stays up to date, even on days they don't log anything.",
+          "Opening the app reconnects you to your partner within seconds."
+        ]
+      },
+      {
+        "title": "Security",
+        "items": [
+          "Your cycle log is now encrypted when it syncs between your own devices. Your existing log moves over automatically after the update, and Settings will offer to delete the old, unencrypted copy."
+        ]
+      }
+    ]
+  },
+  {
+    "version": "1.0.7",
+    "sections": [
+      {
+        "title": "New features",
+        "items": [
+          "Remove a day you logged by mistake. Open the day and tap \"Remove this day\". It asks first, and you can log that day again later if you need to.",
+          "Share your written notes with a partner who has the Full view. It is off until you switch it on for that partner. When you switch it on, your notes from the last three weeks appear for them too. When you switch it off, those notes disappear from their phone the next time it syncs with yours.",
+          "When your notes are shared, a small eye next to a day shows which notes your partner can read."
+        ]
+      },
+      {
+        "title": "Improvements",
+        "items": [
+          "Dates on your partner's screen and in your recent days now read like \"Jul 23\" instead of a string of numbers.",
+          "The notes box only says a note is shared when your partner can actually read it."
+        ]
+      },
+      {
+        "title": "Bug fixes",
+        "items": [
+          "A day you remove now also disappears from your partner's screen. Before, it stayed there."
+        ]
+      }
+    ]
+  },
+  {
+    "version": "1.0.6",
+    "sections": [
+      {
+        "title": "New features",
+        "items": [
+          "Lock PearPetal with Face ID, your fingerprint or your phone's passcode, so your cycle is not open to anyone who picks up your phone. It also hides your cycle in the app switcher, and asks again once you have been away for a minute. Off until you switch it on, in Settings.",
+          "See your cycle history: how long your cycles usually run, how much they vary, how long your periods last, and every cycle you have logged. Tap \"Your cycles\" on the main screen.",
+          "Correct or remove a period you logged on the wrong date, and add periods from before you started using PearPetal. Under \"Your periods\" in Settings.",
+          "Erase everything PearPetal holds on this phone, from Settings. It asks twice, and afterwards the app starts fresh as though you had just installed it."
+        ]
+      },
+      {
+        "title": "Improvements",
+        "items": [
+          "Backups now save your tracked conditions, birth control setting, pregnancy mode, your name and your photo, so moving to a new phone keeps all of it. Backups you made before this update do not include them, so it is worth saving a fresh one."
+        ]
+      },
+      {
+        "title": "Bug fixes",
+        "items": [
+          "Your partner's cycle no longer stops updating, and the app no longer opens to a blank screen that restarting your phone could not clear. If your app is already stuck, this update fixes it, and it repairs itself the first time you open it near your partner's phone.",
+          "You can log a period at any time of day, wherever you are in the world. In some countries PearPetal used to refuse in the morning, saying the date was in the future."
+        ]
+      }
+    ]
+  },
+  {
+    "version": "1.0.5",
+    "sections": [
+      {
+        "title": "Bug fixes",
+        "items": [
+          "PearPetal no longer opens to a blank screen it could not recover from. It now starts without waiting on anyone else's phone, and says what went wrong instead of showing nothing.",
+          "On iPhone, PearPetal comes back on its own if the phone shuts part of it down to free memory."
+        ]
+      }
+    ]
+  },
+  {
+    "version": "1.0.4",
+    "sections": [
+      {
+        "title": "New features",
+        "items": [
+          "Bring your history from another app. If you have been tracking somewhere else, you can now import your basal temperatures and period days from a file you export from that app. PearPetal reads Apple Health exports and the spreadsheet exports from apps like Samsung Health, Fitbit and Oura. The file is read on your phone and goes nowhere else. Anything you typed yourself is left alone, an import only fills in days you left blank.",
+          "Import straight from the Health app (iPhone only). On iPhone you can pull your basal body temperature and period days directly out of Apple Health, with no file to export first. PearPetal asks only for permission to read. It has no permission to write anything back into Health.",
+          "A daily flower note. Switch it on and PearPetal sends one short line a day, written in the voice of the garden and matched to where you are in your cycle and to the flower you picked. It is off unless you turn it on, and Discreet mode softens it like every other reminder."
+        ]
+      },
+      {
+        "title": "Privacy",
+        "items": [
+          "Your cycle log is no longer part of your phone's automatic cloud backup. iCloud Backup and Google's backup used to be able to copy it. They no longer can, so your logged days, flow, symptoms, notes and temperatures stay on your own devices. Your settings still back up as before.",
+          "Settings now says so plainly. Under Backup & restore, PearPetal explains that the phone's own backup does not include your cycle log, and points you at the app's own password-protected backup, which is how to keep a copy you can restore from."
+        ]
+      },
+      {
+        "title": "Bug fixes",
+        "items": [
+          "Setting up no longer overfills your log. Telling PearPetal that your last period started a while back used to mark every single day since then as a bleeding day. It now fills in a normal period length instead.",
+          "The daily note and the dial no longer disagree. If you logged a flow for today, the note speaks from that rather than from the prediction."
+        ]
+      }
+    ]
+  },
+  {
+    "version": "1.0.3",
+    "sections": [
+      {
+        "title": "New features",
+        "items": [
+          "Connect anywhere. Some mobile networks will not let two phones connect straight to each other, which could leave pairing or syncing hanging forever with no explanation. PearPetal can now pass the connection through a PeerLoom helper server, but only after a direct connection has already failed. Your cycle data stays scrambled the whole way and the helper cannot read any of it. It can only see that two devices are talking and how much data passes between them. This is on by default, and you can switch it off under Settings, Connect anywhere, which keeps you strictly device to device.",
+          "Connection details. Under Connect anywhere you can now see how your phone is really connecting: how many connections it made directly and whether the helper was ever needed."
+        ]
+      },
+      {
+        "title": "Improvements",
+        "items": [
+          "A tidier Settings screen. Settings used to be several screens of scrolling with no clear order, and some things sat permanently open while more important ones were hidden. Everything is now grouped under Your cycle, How it looks, Alerts and connection, then Your data, and each group opens when you tap it. Your name and photo stay at the top."
+        ]
+      },
+      {
+        "title": "Bug fixes",
+        "items": [
+          "On smaller phones, the Dial and Month switcher no longer covers the flower button and the information button at the top of the cycle card."
+        ]
+      }
+    ]
+  }
+]
