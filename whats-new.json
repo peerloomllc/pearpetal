@@ -1,5 +1,22 @@
 [
   {
+    "version": "1.0.14",
+    "sections": [
+      {
+        "title": "New features",
+        "items": [
+          "After an update, PearPetal now shows you what's new. You can read it again any time under About."
+        ]
+      },
+      {
+        "title": "Improvements",
+        "items": [
+          "On iPhone, PearPetal now goes to sleep when you leave it, so iOS no longer closes it after half a minute. When you come back, you're where you left off."
+        ]
+      }
+    ]
+  },
+  {
     "version": "1.0.13",
     "sections": [
       {
@@ -226,30 +243,6 @@
         "items": [
           "Setting up no longer overfills your log. Telling PearPetal that your last period started a while back used to mark every single day since then as a bleeding day. It now fills in a normal period length instead.",
           "The daily note and the dial no longer disagree. If you logged a flow for today, the note speaks from that rather than from the prediction."
-        ]
-      }
-    ]
-  },
-  {
-    "version": "1.0.3",
-    "sections": [
-      {
-        "title": "New features",
-        "items": [
-          "Connect anywhere. Some mobile networks will not let two phones connect straight to each other, which could leave pairing or syncing hanging forever with no explanation. PearPetal can now pass the connection through a PeerLoom helper server, but only after a direct connection has already failed. Your cycle data stays scrambled the whole way and the helper cannot read any of it. It can only see that two devices are talking and how much data passes between them. This is on by default, and you can switch it off under Settings, Connect anywhere, which keeps you strictly device to device.",
-          "Connection details. Under Connect anywhere you can now see how your phone is really connecting: how many connections it made directly and whether the helper was ever needed."
-        ]
-      },
-      {
-        "title": "Improvements",
-        "items": [
-          "A tidier Settings screen. Settings used to be several screens of scrolling with no clear order, and some things sat permanently open while more important ones were hidden. Everything is now grouped under Your cycle, How it looks, Alerts and connection, then Your data, and each group opens when you tap it. Your name and photo stay at the top."
-        ]
-      },
-      {
-        "title": "Bug fixes",
-        "items": [
-          "On smaller phones, the Dial and Month switcher no longer covers the flower button and the information button at the top of the cycle card."
         ]
       }
     ]

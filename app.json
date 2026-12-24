@@ -2,7 +2,7 @@
   "expo": {
     "name": "PearPetal",
     "slug": "pearpetal",
-    "version": "1.0.13",
+    "version": "1.0.14",
     "newArchEnabled": true,
     "orientation": "portrait",
     "scheme": "pear",
@@ -10,7 +10,7 @@
     "icon": "./assets/images/icon.png",
     "ios": {
       "bundleIdentifier": "com.pearpetal",
-      "buildNumber": "24",
+      "buildNumber": "25",
       "associatedDomains": [
         "applinks:peerloomllc.com"
       ],
@@ -29,7 +29,7 @@
     },
     "android": {
       "package": "com.pearpetal",
-      "versionCode": 1000013,
+      "versionCode": 1000014,
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/adaptive-icon.png",
         "monochromeImage": "./assets/images/monochrome-icon.png",
