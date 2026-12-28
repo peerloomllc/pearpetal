@@ -655,7 +655,7 @@ function SetupWizard ({ onDone }) {
       <>
         {title('When did your last period start?', 'Pick the first day of your most recent period so your dial starts out accurate. Not sure? Skip it - PearPetal learns as you log.')}
         <div style={{ ...card }}>
-          <input type='date' value={periodStart} max={todayIso()} onChange={(e) => setPeriodStart(e.target.value)} style={{ ...field, width: '100%', boxSizing: 'border-box' }} />
+          <input type='date' value={periodStart} max={todayIso()} onChange={(e) => setPeriodStart(e.target.value)} style={{ ...field, width: '100%', boxSizing: 'border-box', appearance: 'none', minHeight: 44 }} />
         </div>
         {nextRow(busy ? 'Saving...' : 'Continue', logPeriod, { disabled: busy })}
       </>
