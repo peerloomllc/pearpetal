@@ -138,9 +138,21 @@ function BottomSheet ({ onClose, children, maxWidth = 460, locked = false }) {
     timer.current = setTimeout(onClose, 190)
   }, [onClose])
   useBackHandler(true, () => close()) // Android Back animates the sheet closed
+  // With the keyboard open the page does not get smaller, it moves up, and the
+  // top of a tall sheet ends up behind the status bar. Fit the part still shown.
+  const [shown, setShown] = useState(null)
+  useEffect(() => {
+    const vv = window.visualViewport
+    if (!vv) return
+    const fit = () => setShown(document.documentElement.clientHeight - vv.height > 100 ? { top: vv.offsetTop, height: vv.height } : null)
+    vv.addEventListener('resize', fit)
+    vv.addEventListener('scroll', fit)
+    return () => { vv.removeEventListener('resize', fit); vv.removeEventListener('scroll', fit) }
+  }, [])
+  useEffect(() => { if (shown) document.activeElement?.scrollIntoView({ block: 'nearest' }) }, [shown?.height])
   return (
-    <div onClick={() => close()} style={{ position: 'fixed', inset: 0, zIndex: 60, background: 'rgba(0,0,0,0.55)', display: 'flex', alignItems: 'flex-end', animation: `pearpetal-overlay-${closing ? 'out' : 'in'} 200ms ease forwards` }}>
-      <div onClick={(e) => e.stopPropagation()} style={{ width: '100%', maxWidth, margin: '0 auto', background: colors.surface.card, borderTopLeftRadius: radius.xl, borderTopRightRadius: radius.xl, border: `1px solid ${colors.border}`, padding: spacing.lg, paddingBottom: `calc(${spacing.lg}px + var(--pear-safe-bottom))`, display: 'flex', flexDirection: 'column', gap: spacing.md, animation: `pearpetal-sheet-${closing ? 'down' : 'up'} ${closing ? 190 : 260}ms cubic-bezier(0.32,0.72,0,1) forwards` }}>
+    <div onClick={() => close()} style={{ position: 'fixed', inset: 0, ...(shown && { top: shown.top, bottom: 'auto', height: shown.height }), zIndex: 60, background: 'rgba(0,0,0,0.55)', display: 'flex', alignItems: 'flex-end', animation: `pearpetal-overlay-${closing ? 'out' : 'in'} 200ms ease forwards` }}>
+      <div onClick={(e) => e.stopPropagation()} style={{ width: '100%', maxWidth, margin: '0 auto', background: colors.surface.card, borderTopLeftRadius: radius.xl, borderTopRightRadius: radius.xl, border: `1px solid ${colors.border}`, padding: spacing.lg, paddingBottom: shown ? spacing.lg : `calc(${spacing.lg}px + var(--pear-safe-bottom))`, ...(shown && { maxHeight: 'calc(100% - var(--pear-safe-top))', overflowY: 'auto' }), display: 'flex', flexDirection: 'column', gap: spacing.md, animation: `pearpetal-sheet-${closing ? 'down' : 'up'} ${closing ? 190 : 260}ms cubic-bezier(0.32,0.72,0,1) forwards` }}>
         {children(close)}
       </div>
     </div>
@@ -1396,7 +1408,7 @@ function DayEditorSheet ({ date, setDate, onSaved, onClose, onEditPeriod }) {
       {(close) => (
         <>
           {saveErr && <div style={{ color: colors.warn, fontSize: 13, textAlign: 'center' }}>{saveErr}</div>}
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm, position: 'sticky', top: 0, zIndex: 1, background: colors.surface.card, margin: `-${spacing.md}px 0 -${spacing.sm}px`, padding: `${spacing.md}px 0 ${spacing.sm}px` }}>
             <input type='date' value={date} max={todayIso()} onChange={(e) => { if (e.target.value) { flushNotes(); setDate(e.target.value) } }}
               style={{ background: colors.surface.input, color: colors.text.primary, border: `1px solid ${colors.border}`, borderRadius: radius.md, padding: `6px 10px` }} />
             <span style={{ display: 'flex', alignItems: 'center', gap: spacing.md }}>
