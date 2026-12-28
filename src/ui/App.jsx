@@ -151,7 +151,7 @@ function BottomSheet ({ onClose, children, maxWidth = 460, locked = false }) {
   }, [])
   useEffect(() => { if (shown) document.activeElement?.scrollIntoView({ block: 'nearest' }) }, [shown?.height])
   return (
-    <div onClick={() => close()} style={{ position: 'fixed', inset: 0, ...(shown && { top: shown.top, bottom: 'auto', height: shown.height }), zIndex: 60, background: 'rgba(0,0,0,0.55)', display: 'flex', alignItems: 'flex-end', animation: `pearpetal-overlay-${closing ? 'out' : 'in'} 200ms ease forwards` }}>
+    <div onClick={() => close()} style={{ position: 'fixed', left: 0, right: 0, top: shown ? shown.top : 0, height: shown ? shown.height : '100%', zIndex: 60, background: 'rgba(0,0,0,0.55)', display: 'flex', alignItems: 'flex-end', animation: `pearpetal-overlay-${closing ? 'out' : 'in'} 200ms ease forwards` }}>
       <div onClick={(e) => e.stopPropagation()} style={{ width: '100%', maxWidth, margin: '0 auto', background: colors.surface.card, borderTopLeftRadius: radius.xl, borderTopRightRadius: radius.xl, border: `1px solid ${colors.border}`, padding: spacing.lg, paddingBottom: shown ? spacing.lg : `calc(${spacing.lg}px + var(--pear-safe-bottom))`, ...(shown && { maxHeight: 'calc(100% - var(--pear-safe-top))', overflowY: 'auto' }), display: 'flex', flexDirection: 'column', gap: spacing.md, animation: `pearpetal-sheet-${closing ? 'down' : 'up'} ${closing ? 190 : 260}ms cubic-bezier(0.32,0.72,0,1) forwards` }}>
         {children(close)}
       </div>
