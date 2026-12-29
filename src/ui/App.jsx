@@ -792,7 +792,7 @@ function Sharing ({ onClose, onOpenPartner }) {
     setAsking({
       title: names.length ? `End sharing with ${names.join(', ')}?` : 'End this share?',
       text: (s.joiners || []).length
-        ? 'They will see that sharing ended. The phase, dates and days leave their screen the next time their app connects. Anything they saved themselves stays with them. This cannot be undone.'
+        ? 'They will see that sharing ended. The phase, dates and days leave their screen the next time their app connects. What already reached their phone cannot be taken back. This cannot be undone.'
         : 'Nobody has opened this link. It stops working and goes from this list.',
       confirmLabel: 'End share',
       closeLabel: 'Keep sharing',
@@ -843,7 +843,7 @@ function Sharing ({ onClose, onOpenPartner }) {
           </div>
         )}
         <Btn onClick={create} disabled={creating} style={{ opacity: creating ? 0.6 : 1 }}>{creating ? 'Creating…' : 'Create a share link'}</Btn>
-        <div style={{ color: colors.text.muted, fontSize: 12 }}>Anyone with the link can view what you choose to share, so send it only to people you trust. They can view but never edit. Your full log stays on your devices, and your written notes with it unless you switch them on above. Ending a share takes your cycle off their screen, but not anything they saved themselves.</div>
+        <div style={{ color: colors.text.muted, fontSize: 12 }}>Anyone with the link can view what you choose to share, so send it only to people you trust. They can view but never edit. Your full log stays on your devices, and your written notes with it unless you switch them on above. Ending a share takes your cycle off their screen, but cannot take back what already reached their phone.</div>
       </div>
 
       {activeShares.length > 0 && (

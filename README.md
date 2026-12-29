@@ -37,7 +37,7 @@ Your full private log and anything you share with a partner live in **two separa
 - Your **private log** replicates only across your own devices. Its encryption key is never given to a partner.
 - A **per-partner share** carries only the slice you consent to - phase only (no fertile days), fertility or full (with the last three weeks) - written by you and read-only for your partner. A partner can never edit your data.
 
-Predictions are computed on your device and leave it only as part of a share you create: every share includes the next period date, and the Fertility and Full shares add the fertile window and ovulation estimate. Ending a share takes it off your partner's screen once their app connects. It cannot take back what they saved themselves.
+Predictions are computed on your device and leave it only as part of a share you create: every share includes the next period date, and the Fertility and Full shares add the fertile window and ovulation estimate. Ending a share takes it off your partner's screen once their app connects. It cannot take back what already reached their phone.
 
 Removing one of your linked phones moves your log to a new key that phone does not get. Your partner shares are ended and made again, so your partner needs the new link.
 
