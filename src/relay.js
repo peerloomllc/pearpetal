@@ -127,6 +127,8 @@ function decideRelay ({ force, randomized, useRelay, relayKey }) {
 // plain DHT, which is fine: only outbound dials pick a relay.
 function createRelaySwarm ({ keyPair, localDb }) {
   const Hyperswarm = require('hyperswarm')
+  // Hyperswarm can swap a working connection for a dead one; see src/hyperswarmDupPatch.js.
+  require('./hyperswarmDupPatch').applyDupFix(Hyperswarm)
   if (localDb) hydrateUseRelay(localDb)
   const swarm = new Hyperswarm({
     keyPair,
