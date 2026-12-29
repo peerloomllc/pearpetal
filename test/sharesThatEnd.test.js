@@ -75,6 +75,10 @@ test('after removing a phone the others and the partner carry on, and it gets no
   const { peers, up, share } = await family(t)
   const { A, C, P } = peers
   const key = await selfKey(C)
+  const names = async (peer) => (await peer.call('device:getAll')).map((d) => d.label).filter((l) => l.startsWith("Anna's ")).sort()
+  await A.call('device:setLabel', { label: "Anna's phone" })
+  await peers.B.call('device:setLabel', { label: "Anna's tablet" })
+  await waitFor('A knows both names', async () => (await names(A)).length === 2)
   await peers.B.stop() // one of the phones that stay is off meanwhile
   const r = await A.call('device:remove', { pubkey: key })
   assert.equal(r.moved, true)
@@ -96,6 +100,7 @@ test('after removing a phone the others and the partner carry on, and it gets no
   const B = await up('B')
   await waitFor('the phone that was off reads it too', async () => (await note(B, date)) === 'AFTER')
   await waitFor('and has the new share', async () => !!(await shareOf(B, made.groupId)))
+  for (const peer of [A, B]) await waitFor('both keep their names', async () => (await names(peer)).join() === "Anna's phone,Anna's tablet")
 
   await wait(3000)
   assert.notEqual(await note(C, date), 'AFTER')
