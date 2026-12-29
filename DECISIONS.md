@@ -2,6 +2,43 @@
 
 Append-only, newest on top. Per Constitution §4.
 
+## 2026-12-29 - Partner shares that end, and removing a linked phone
+Tier: T3
+Context: ending a share, removing a linked phone and the four kinds of share each
+have to match what the app says about them.
+Choice:
+- **No new kind of row.** Everything new is an extra field in a row older apps keep
+  as it is: `invites` in `share:meta`, `paused` and `tz` in `phase:current`.
+- **Removing a phone** calls device-link's `removeDevice(key, { move: true })`, so the
+  log moves to a base with a new key. Every phone that stays needs 1.0.12 or later.
+  If one is older, writing stops at once and the move waits for its update. After the
+  move the phone in hand ends each running share and makes it again
+  (`share:remake`). The steps are kept in localDb (`removal:`), so a closed app
+  carries on where it was.
+- **Ending a share** writes empty phase, prediction and day rows before the ending,
+  and lets no writer in afterwards. The base goes at once when nobody joined,
+  otherwise when the phones that used the share have the ending, or after 30 days.
+- **Phase only** never names the fertile phase: it is `follicular` up to the estimated
+  ovulation and `luteal` after it. The same goes for every share during birth
+  control, which also sends no fertile dates.
+- **Pregnancy mode** sends the phase `Paused` and nothing else. The app asks first
+  whether to pause or end, and again before sharing restarts. It is worked out from
+  the prefs, so a share made on another own phone follows.
+- **A full share** holds the last 21 days. Older day rows are emptied by the owner and
+  skipped by the partner.
+- **Day counts** use the owner's clock: `tz` is the owner's offset in minutes.
+- **Links for one person** (`@peerloom/core/invites`, `src/shareInvites.js`): this
+  version opens them and still hands out the old kind. `NEW_LINKS` switches them on
+  one version later, because 1.0.14 cannot open them. Only the phone that made a
+  share can let someone in.
+Alternatives: sending the owner's date with the phase (wrong for 25 to 38% of hours
+across time zones, against 0% with the offset). Following a remade share without a
+new link, which needs a new message between phones.
+Consequences: an older partner app shows "Paused" and "No longer shared" as the
+phase, with an empty dial, and still draws its own fertile window on a phase share. A
+share made on the removed phone cannot be ended for the partner, so the app says to
+remove the old card.
+
 ## 2026-12-29 - A late period stays late, and a removed entry is only a marker
 Tier: T2
 Context: when the expected date passed with nothing logged, the projection started

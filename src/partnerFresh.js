@@ -27,9 +27,16 @@ function isoOfMs (ms) {
   return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`
 }
 
+// The date of a timestamp on the owner's clock. `tz` is the owner's offset in
+// minutes, sent with the phase row. Without one (an older app) this phone's own.
+function ownerDate (ms, phase) {
+  const tz = phase?.tz
+  return Number.isInteger(tz) && Math.abs(tz) <= 14 * 60 ? new Date(ms + tz * 60000).toISOString().slice(0, 10) : isoOfMs(ms)
+}
+
 function freshPartnerPhase (phase, predict, today) {
   if (!phase || phase.dayOfCycle == null || !Number.isFinite(phase.updatedAt)) return { phase, predict }
-  const elapsed = diffDays(isoOfMs(phase.updatedAt), today)
+  const elapsed = diffDays(ownerDate(phase.updatedAt, phase), today)
   if (!(elapsed > 0)) return { phase, predict }
 
   const day = phase.dayOfCycle + elapsed
@@ -52,4 +59,4 @@ function freshPartnerPhase (phase, predict, today) {
   return { phase: { ...phase, phase: name, dayOfCycle: day, advancedBy: elapsed }, predict: p }
 }
 
-module.exports = { freshPartnerPhase, isoOfMs }
+module.exports = { freshPartnerPhase, isoOfMs, ownerDate }

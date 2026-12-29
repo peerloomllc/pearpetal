@@ -27,7 +27,7 @@ const SYNC_DELAY_MS = 300
 let reprojectDelayMs = 10_000
 function _setReprojectDelayForTest (ms) { reprojectDelayMs = ms }
 
-let hooks = { refreshShares: async () => {}, revokeShareMeta: async () => {} }
+let hooks = { refreshShares: async () => {}, revokeShareMeta: async () => {}, onEnded: () => {}, onPersonal: () => {} }
 function configure (h) { hooks = { ...hooks, ...h } }
 
 const pubkeyHex = (ctx) => b4a.toString(ctx.identity.publicKey, 'hex')
@@ -161,6 +161,7 @@ async function syncOnce (ctx) {
         const next = { ...rec, revoked: true, revokedAt: row.revokedAt || rec.revokedAt || Date.now() }
         delete next.revokePending
         await putRec(ctx, row.groupId, next)
+        hooks.onEnded(ctx)
         mark('share:ended elsewhere', { gid: row.groupId.slice(0, 8) })
         try { ctx.emit('group:updated', { groupId: row.groupId }) } catch {}
       } catch {}
@@ -221,6 +222,7 @@ function onPersonal (ctx) {
   const st = stateFor(ctx)
   st.dl = currentDeviceLink()
   kick(ctx)
+  hooks.onPersonal(ctx)
   if (st.reproject) clearTimeout(st.reproject)
   st.reproject = setTimeout(() => {
     st.reproject = null

@@ -8,6 +8,8 @@
 //   PETAL_BOOTSTRAP    JSON list of { host, port } (a testnet); unset = real DHT
 //   PETAL_UNENCRYPTED  '1' = found an unencrypted personal base (old installs)
 //   PETAL_REPROJECT_MS re-send delay after a personal base change
+//   PETAL_NEW_LINKS    '1' = share:create hands out links for one person
+//   PETAL_OLD_CAPS     '1' = says it cannot follow a move after a removal, as before 1.0.12
 
 const Corestore = require('corestore')
 const Hyperswarm = require('hyperswarm')
@@ -23,13 +25,30 @@ try {
   if (process.env.PETAL_REPROJECT_MS && ss._setReprojectDelayForTest) ss._setReprojectDelayForTest(Number(process.env.PETAL_REPROJECT_MS))
 } catch {} // not on builds before shareSync existed
 
+if (process.env.PETAL_NEW_LINKS === '1') require('../../src/shareInvites')._setNewLinksForTest(true)
+if (process.env.PETAL_OLD_CAPS === '1') {
+  const meta = require('@peerloom/device-link/device-meta')
+  const build = meta.buildDeviceMetaRow
+  meta.buildDeviceMetaRow = (o) => build({ ...o, patch: { ...o.patch, caps: (o.patch.caps || []).filter((c) => c !== 'moveOnRemove1') } })
+}
+
 const bootstrap = process.env.PETAL_BOOTSTRAP ? JSON.parse(process.env.PETAL_BOOTSTRAP) : undefined
+// Everything this phone holds of one share, for the tests.
+const testMethods = {
+  'test:rows': async ({ groupId }, ctx) => {
+    const base = ctx.bases.get(groupId)
+    if (!base) return null
+    const out = {}
+    for await (const { key, value } of base.view.createReadStream()) out[key.toString()] = value
+    return out
+  },
+}
 const engine = createGroupEngine({
   appId: 'pearpetal',
   corestore: new Corestore(process.env.PETAL_DIR),
   createSwarm: ({ keyPair }) => new Hyperswarm({ keyPair, ...(bootstrap ? { bootstrap } : {}) }),
   applyOps: applyPetalOp,
-  methods: petalMethods,
+  methods: { ...petalMethods, ...testMethods },
   mintAddWriter,
   authorizeWriter,
   retentionKeepRecent: 512,

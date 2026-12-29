@@ -23,7 +23,7 @@
 
 const b4a = require('b4a')
 const { signValue } = require('@peerloom/core/records')
-const { getDeviceLink, makeKeystore } = require('./deviceLink')
+const { getDeviceLink, makeKeystore, republishOnce } = require('./deviceLink')
 
 function pubkeyHex (ctx) { return b4a.toString(ctx.identity.publicKey, 'hex') }
 
@@ -215,11 +215,23 @@ async function putShareRow (ctx, type, key, value) {
   return signed
 }
 
-// Remove a linked device from the roster (device-link's cosmetic deviceMeta del;
-// the roster hides it - a full unpair/writer-block is a later concern).
+// Remove a linked device: it can no longer write, and the devices that stay move to
+// a fresh base it cannot open. Returns { appPubkey, moved, why }. `why` says why the
+// move did not happen, 'devices-not-ready' when one that stays has an older app.
 async function removeDevice (ctx, writerKey) {
   const dl = await getDeviceLink(ctx)
-  await dl.removeDevice(writerKey)
+  const r = await dl.removeDevice(writerKey, { move: true })
+  if (r.self) throw new Error('This is the device you are using.')
+  if (!r.revoked && !r.hidden) throw new Error('Could not remove that device. Try again.')
+  // Alone on a fresh base, which starts empty: put the log in it now.
+  if (r.rotated?.rotated && !r.rotated.moved) await republishOnce(dl)
+  return { appPubkey: r.appPubkey || null, moved: !!r.rotated?.rotated, why: r.rotated?.why || null }
+}
+
+// The names of other devices whose app is too old to follow a move (before 1.0.12).
+async function devicesNotReady (ctx) {
+  const rows = await (await getDeviceLink(ctx)).listLinkedDevices()
+  return rows.filter((d) => !d.self && !(d.sealKey && Array.isArray(d.caps) && d.caps.includes('moveOnRemove1'))).map((d) => d.nickname || 'Device')
 }
 
 const REMOVED_MESSAGE = 'This device was removed from your PearPetal on another device, so it cannot save anything. Use your other device.'
@@ -244,6 +256,7 @@ module.exports = {
   putProfile,
   putPrefs,
   removeDevice,
+  devicesNotReady,
   canWriteShareRows,
   putShareRow,
 }

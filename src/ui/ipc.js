@@ -60,6 +60,7 @@ const CALL_TIMEOUT_MS = 30_000
 const SLOW_CALLS = new Set([
   'cycle:create', 'link:invite', 'link:join', 'partner:join', 'share:create',
   'export:data', 'import:data', 'health:importFile', 'health:import', 'recovery:getPhrase',
+  'device:remove', 'share:remake',
 ])
 const SLOW_CALL_TIMEOUT_MS = 200_000
 // Not bounded at all: these hand off to a system share sheet, document picker or
@@ -145,6 +146,7 @@ const mockMethods = {
   'device:setLabel': async ({ label }) => { if (!label || !label.trim()) throw new Error('label required'); mock.deviceLabel = label.trim().slice(0, 64); ensureSelfDevice(); return { label: mock.deviceLabel } },
   'device:publish': async () => ({ published: true }),
   'device:getAll': async () => [...mock.devices.values()],
+  'device:unfinished': async () => [],
   'privateLog:status': async () => ({ state: 'encrypted' }),
   'privateLog:deleteOldCopy': async () => ({ deleted: true }),
   'day:set': async ({ date, flow, symptoms, mood, notes, bbt }) => {
@@ -231,6 +233,14 @@ const mockMethods = {
   'member:publish': async () => ({ published: 0 }),
   // Soft-close: flag revoked (keep the row) so the "Sharing ended" UI renders.
   'share:revoke': async ({ groupId }) => { const s = mock.shares.get(groupId); if (s) { s.revoked = true; s.revokedAt = Date.now() } return { ok: true, revoked: true } },
+  'share:remake': async ({ groupId, notes }) => {
+    const old = mock.shares.get(groupId)
+    if (!old) throw new Error('share not found')
+    const made = await mockMethods['share:create']({ scope: old.scope, notes: notes ?? !!old.notes })
+    mock.shares.get(made.groupId).replaces = { names: (old.joiners || []).map((j) => j.name), makerGone: false }
+    if ((old.joiners || []).length) { old.revoked = true; old.revokedAt = Date.now() } else mock.shares.delete(groupId)
+    return { ...made, ended: groupId }
+  },
   'share:remove': async ({ groupId }) => { mock.shares.delete(groupId); return { ok: true } },
   'share:connected': async () => ({ connected: false }), // no real peers in the browser preview
   'partner:join': async ({ inviteKey }) => {
@@ -241,6 +251,8 @@ const mockMethods = {
     mock.partners.set(groupId, { groupId, scope, ownerPubkey: 'cd'.repeat(32), joinedAt: Date.now() })
     return { groupId }
   },
+  'partner:pending': async () => [],
+  'partner:cancelJoin': async () => ({ ok: true }),
   'partner:list': async () => [...mock.partners.values()].map((p) => ({ ...p, revoked: !!p.revoked, revokedAt: p.revokedAt || null })).sort((a, b) => a.joinedAt - b.joinedAt),
   'partner:view': async ({ groupId }) => {
     const p = mock.partners.get(groupId); if (!p) throw new Error('not found')

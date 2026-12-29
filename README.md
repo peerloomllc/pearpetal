@@ -15,7 +15,7 @@ Part of the [PeerLoom](https://peerloomllc.com) suite of account-free, peer-to-p
 - **Log what matters** - period start and flow, symptoms, mood, notes, and basal body temperature (BBT)
 - **Goal-aware** - general tracking, trying to conceive, avoiding, or a dedicated pregnancy mode; the goal tunes the guidance you see
 - **Made for your body** - enter conditions (like PCOS, endometriosis or thyroid) or birth control and the predictions adjust
-- **Scoped, consented partner sharing** - give a partner a read-only view of exactly what you choose (cycle phase only, your fertile window, or your full cycle), and end it any time
+- **Scoped, consented partner sharing** - give a partner a read-only view of exactly what you choose (cycle phase without fertile days, your fertile window or your full cycle) and end it any time
 - **Gentle reminders** - optional local notifications for your period or fertile days, with a discreet mode that hides the wording on your lock screen
 - **Backups you control** - export an optionally password-encrypted backup file to move to a new phone; nothing is ever uploaded
 - **Five flowers** - pick the species that blooms on your dial
@@ -35,9 +35,11 @@ Most cycle-tracking apps route your most sensitive data through a central server
 Your full private log and anything you share with a partner live in **two separate, separately-encrypted stores**:
 
 - Your **private log** replicates only across your own devices. Its encryption key is never given to a partner.
-- A **per-partner share** carries only the slice you consent to - phase only, fertility, or full - written by you and read-only for your partner. A partner can never edit your data.
+- A **per-partner share** carries only the slice you consent to - phase only (no fertile days), fertility or full (with the last three weeks) - written by you and read-only for your partner. A partner can never edit your data.
 
-Predictions are computed on your device and leave it only as part of a share you create: every share includes the next period date, and the Fertility and Full shares add the fertile window and ovulation estimate. Ending a share stops it going forward.
+Predictions are computed on your device and leave it only as part of a share you create: every share includes the next period date, and the Fertility and Full shares add the fertile window and ovulation estimate. Ending a share takes it off your partner's screen once their app connects. It cannot take back what they saved themselves.
+
+Removing one of your linked phones moves your log to a new key that phone does not get. Your partner shares are ended and made again, so your partner needs the new link.
 
 ### How sync works
 When your devices - or you and a partner - are online at the same time, whether on the same Wi-Fi or anywhere on the internet, they find each other using a distributed hash table (DHT), similar to how BitTorrent works. Once connected, they sync directly, device to device, with no middleman.

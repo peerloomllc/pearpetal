@@ -193,6 +193,8 @@ function getDeviceLink (ctx) {
       listRecords: () => listRecords(ctx.localDb),
       channel: PAIR_CHANNEL,
       platform: '',
+      // In the roster row, so a removed device can be matched to the shares it made.
+      appPubkey: () => b4a.toString(ctx.identity.publicKey, 'hex'),
       encryptNewBases: _encryptNewBases,
       onEvent: (event, data) => {
         try {

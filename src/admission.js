@@ -30,6 +30,7 @@ async function mintAddWriter (writerKey, { base, groupId, identity }) {
   if (!owner) return { type: 'addWriter', pubkey: writerKey } // private base: unchanged
   const myPub = b4a.toString(identity.publicKey, 'hex')
   if (owner !== myPub) return null // I am a partner on a shared base: never admit anyone
+  if (meta.revoked) return null // an ended share takes nobody in
   // I am the owner: sign an admission bound to THIS writer key + group, so no
   // partner can replay it for a different key.
   return signValue({ type: 'addWriter', pubkey: writerKey, by: myPub, groupId }, identity.secretKey)
