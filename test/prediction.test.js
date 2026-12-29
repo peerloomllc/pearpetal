@@ -175,3 +175,47 @@ test('phaseOnDate: birth control drops the fertile framing, and an unknown proje
   assert.equal(phaseOnDate({ known: false }, '2026-07-10'), null)
   assert.equal(phaseOnDate(null, '2026-07-10'), null)
 })
+
+// --- a late period ------------------------------------------------------------
+// The count goes on from the last LOGGED period. Nothing starts a new cycle but a
+// logged start.
+const STEADY = ['2026-05-11', '2026-06-08', '2026-07-06', '2026-08-03'].map((start) => ({ start })) // next: 2026-08-31
+
+test('late: counts on from the last logged period instead of starting a new cycle', () => {
+  const expected = projectionFromRows([], STEADY, { today: '2026-08-31' })
+  assert.equal(expected.late, 0)
+  assert.equal(expected.daysUntilNextPeriod, 0)
+  assert.equal(expected.dayOfCycle, 29)
+  assert.equal(expected.phase, 'luteal')
+
+  for (const [today, late] of [['2026-09-01', 1], ['2026-09-05', 5], ['2026-10-10', 40]]) {
+    const p = projectionFromRows([], STEADY, { today })
+    assert.equal(p.late, late)
+    assert.equal(p.dayOfCycle, 29 + late)
+    assert.equal(p.nextPeriodStart, '2026-08-31')
+    assert.equal(p.lastPeriodStart, '2026-08-03')
+    assert.equal(p.phase, 'luteal')
+  }
+
+  const logged = projectionFromRows([], [...STEADY, { start: '2026-09-05' }], { today: '2026-09-05' })
+  assert.equal(logged.late, 0)
+  assert.equal(logged.dayOfCycle, 1)
+  assert.equal(logged.phase, 'menstrual')
+})
+
+test('late: the calendar projects nothing ahead and keeps the cycles that were', () => {
+  const p = projectionFromRows([], STEADY, { today: '2026-09-01' })
+  const ahead = projectCalendar(p, '2026-08-31', '2026-12-31')
+  assert.equal(ahead.period.size + ahead.fertile.size + ahead.ovulation.size, 0)
+  assert.ok(projectCalendar(p, '2026-08-01', '2026-08-31').ovulation.has('2026-08-17'))
+  // On the expected day the period is still projected, starting that day.
+  const due = projectionFromRows([], STEADY, { today: '2026-08-31' })
+  assert.ok(projectCalendar(due, '2026-08-31', '2026-09-30').period.has('2026-08-31'))
+})
+
+test('late: a date past the expected start is still this cycle', () => {
+  const p = projectionFromRows([], STEADY, { today: '2026-09-05' })
+  assert.equal(phaseOnDate(p, '2026-09-05'), 'luteal')
+  assert.equal(phaseOnDate(p, '2026-09-19'), 'luteal')
+  assert.equal(phaseOnDate(p, '2026-08-17'), 'fertile')
+})

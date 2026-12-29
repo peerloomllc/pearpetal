@@ -29,8 +29,8 @@ function pubkeyHex (ctx) { return b4a.toString(ctx.identity.publicKey, 'hex') }
 
 // Stamp authorship + a fresh updatedAt, then sign - identical to petalMethods'
 // signRow, so a device-link-path row is byte-compatible with the apply gate.
-function signRow (ctx, value) {
-  return signValue({ ...value, pubkey: pubkeyHex(ctx), updatedAt: Date.now() }, ctx.identity.secretKey)
+function signRow (ctx, value, updatedAt = Date.now()) {
+  return signValue({ ...value, pubkey: pubkeyHex(ctx), updatedAt }, ctx.identity.secretKey)
 }
 
 // Which device-link record type a private-base key appends as. Only the
@@ -106,13 +106,13 @@ async function update (ctx) {
 
 // Sign + append one private-base row (day/period). Value is RAW (signed here),
 // matching petalMethods' putRow. Returns the signed row.
-async function put (ctx, key, value) {
+async function put (ctx, key, value, updatedAt) {
   const type = typeForKey(key)
   if (!type) throw new Error('privateStore.put: unsupported key ' + key)
   const dl = await getDeviceLink(ctx)
   // A removed device can no longer write; say so instead of dropping the save.
   if (!dl.isWritable() && (await deviceStatus(ctx)).removed) throw new Error(REMOVED_MESSAGE)
-  const signed = signRow(ctx, value)
+  const signed = signRow(ctx, value, updatedAt)
   await dl.personalBase.append({ op: 'put', type, key, value: signed })
   return signed
 }

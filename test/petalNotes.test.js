@@ -226,3 +226,10 @@ test('flow days never repeat a line on consecutive days either', () => {
     prev = n
   }
 })
+
+test('a late period keeps the end-of-cycle voice, a new line each day', () => {
+  const p = basePred({ late: 5 }) // expected 2026-08-01, today 2026-08-06
+  const notes = Array.from({ length: 10 }, (_, i) => noteFor(p, addDays('2026-08-06', i), { tone: 'playful', flower: 'rose' }))
+  assert.ok(notes.every((n) => n.bucket === 'luteal-late'))
+  for (let i = 1; i < notes.length; i++) assert.notEqual(notes[i].body, notes[i - 1].body)
+})

@@ -713,3 +713,22 @@ test('writeProjection refreshes phase:current.updatedAt on a new day even when p
   assert.ok(after.updatedAt > oldTs, 'phase:current.updatedAt was refreshed to today')
   await engine.close()
 })
+
+test('a late period is sent as the plain day count and date, without fertile dates', async () => {
+  const { engine, call } = driver()
+  await call('init', {})
+  await call('cycle:create', {})
+  for (const back of [89, 61, 33]) { const start = addDays(todayIso(), -back); await call('period:log', { start, end: addDays(start, 4) }) }
+  const { groupId } = await call('share:create', { scope: 'fertility' })
+  const base = engine.bases.get(groupId)
+  await base.update()
+  const phase = (await base.view.get('phase:current')).value
+  const predict = (await base.view.get('predict:current')).value
+  assert.equal(phase.dayOfCycle, 34)
+  assert.equal(phase.phase, 'luteal')
+  assert.equal(predict.nextPeriodStart, addDays(todayIso(), -5))
+  assert.equal(predict.fertileStart, null)
+  assert.equal(predict.fertileEnd, null)
+  assert.equal(predict.ovulationEst, null)
+  await engine.close()
+})

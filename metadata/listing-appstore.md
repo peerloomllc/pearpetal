@@ -49,7 +49,7 @@ KEY FEATURES
 
 - Private by design: your full cycle log lives only on your own devices, never on a server, unless you choose to add a seeder you run or trust. A seeder keeps your devices in sync when they are not online together, holds only an encrypted copy and cannot read it. It is off unless you turn it on
 - The petal dial: a signature flower that tracks your phase across the cycle, plus a month calendar view
-- On-device predictions: next period, fertile window, and ovulation are computed on your phone from your own history - never sent anywhere
+- On-device predictions: next period, fertile window, and ovulation are computed on your phone from your own history. They leave it only as part of a share you create
 - Log what matters: period start and flow, symptoms, mood, notes, and basal body temperature (BBT)
 - Goals that change the tone: general tracking, trying to conceive, avoiding, or a dedicated pregnancy mode
 - Cycle-aware for your body: enter conditions (like PCOS, endometriosis, thyroid) or birth control and predictions adjust
@@ -63,7 +63,7 @@ HOW IT WORKS
 
 PearPetal uses peer-to-peer technology powered by Hypercore Protocol. Your own devices - and a partner you have shared with - find each other and sync directly, device to device, with no middleman. All sync traffic is encrypted end to end, and every entry is cryptographically signed by the device that wrote it.
 
-The privacy boundary is structural, not a promise. Your full private log and anything you share with a partner live in two separate, separately-encrypted stores. The private log replicates only across your own devices. A partner share carries only the slice you consent to, written by you and read-only for your partner. Predictions are computed on your device and never cross the wire. Ending a share stops it going forward.
+The privacy boundary is structural, not a promise. Your full private log and anything you share with a partner live in two separate, separately-encrypted stores. The private log replicates only across your own devices. A partner share carries only the slice you consent to, written by you and read-only for your partner. Predictions are computed on your device and leave it only as part of a share you create: every share includes the next period date, and the Fertility and Full shares add the fertile window and ovulation estimate. Ending a share stops it going forward.
 
 PRIVACY
 
@@ -72,7 +72,7 @@ PRIVACY
 - No third-party SDKs
 - All sync traffic is end-to-end encrypted
 - Your cycle data stays on your own devices, never uploaded anywhere
-- A partner only ever sees the scope you choose, and can never edit or re-share it
+- A partner only ever sees the scope you choose and can never edit it. Anyone with the link can view a share, so send it only to people you trust
 
 IMPORTANT
 

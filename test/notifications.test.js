@@ -56,12 +56,25 @@ test('enabled: schedules period + fertility events, future-only', () => {
   assert.ok(ev.some((e) => e.category === 'ovulation' && e.dateIso === '2026-07-18'))
 })
 
-test('projects ~2 cycles ahead (a second period + ovulation appear)', () => {
+test('projects ~2 cycles ahead for the period, this cycle only for fertility', () => {
   const ev = notificationEvents(basePred(), opts({ notif: on() }))
   // k=1 period-due = 2026-08-01 + 28 = 2026-08-29
   assert.ok(ev.some((e) => e.category === 'period-due' && e.dateIso === '2026-08-29'))
-  // k=1 ovulation = 2026-07-18 + 28 = 2026-08-15
-  assert.ok(ev.some((e) => e.category === 'ovulation' && e.dateIso === '2026-08-15'))
+  // The next window depends on a period that is not logged yet.
+  assert.deepEqual(ev.filter((e) => e.category === 'fertile-open').map((e) => e.dateIso), ['2026-07-13'])
+  assert.deepEqual(ev.filter((e) => e.category === 'ovulation').map((e) => e.dateIso), ['2026-07-18'])
+})
+
+test('a late period: no period or fertility reminders until one is logged, the daily note goes on', () => {
+  const starts = ['2026-03-01', '2026-03-29', '2026-04-26', '2026-05-24'].map((start) => ({ start }))
+  const today = '2026-06-26' // expected 2026-06-21, five days late
+  const late = projectionFromRows([], starts, { today })
+  assert.equal(late.late, 5)
+  assert.deepEqual(notificationEvents(late, opts({ today, notif: on() })), [])
+  const notes = notificationEvents(late, opts({ today, notif: on({ dailyNote: true }) }))
+  assert.ok(notes.length > 0 && notes.every((e) => e.category === 'daily-note'))
+  const logged = projectionFromRows([], [...starts, { start: today }], { today })
+  assert.ok(notificationEvents(logged, opts({ today, notif: on() })).some((e) => e.category === 'period-due'))
 })
 
 test('respects the horizon (no events beyond horizonDays)', () => {

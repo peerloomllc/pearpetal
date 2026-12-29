@@ -11,7 +11,7 @@ Part of the [PeerLoom](https://peerloomllc.com) suite of account-free, peer-to-p
 ## Features
 
 - **The petal dial** - a living flower that tracks your phase across the cycle at a glance, plus a month calendar view
-- **On-device predictions** - your next period, fertile window and ovulation are computed on your phone from your own history, and never sent anywhere
+- **On-device predictions** - your next period, fertile window and ovulation are computed on your phone from your own history. They leave it only as part of a share you create
 - **Log what matters** - period start and flow, symptoms, mood, notes, and basal body temperature (BBT)
 - **Goal-aware** - general tracking, trying to conceive, avoiding, or a dedicated pregnancy mode; the goal tunes the guidance you see
 - **Made for your body** - enter conditions (like PCOS, endometriosis or thyroid) or birth control and the predictions adjust
@@ -35,9 +35,9 @@ Most cycle-tracking apps route your most sensitive data through a central server
 Your full private log and anything you share with a partner live in **two separate, separately-encrypted stores**:
 
 - Your **private log** replicates only across your own devices. Its encryption key is never given to a partner.
-- A **per-partner share** carries only the slice you consent to - phase only, fertility, or full - written by you and read-only for your partner. A partner can never edit your data or re-share it.
+- A **per-partner share** carries only the slice you consent to - phase only, fertility, or full - written by you and read-only for your partner. A partner can never edit your data.
 
-Predictions are computed on your device and never cross the wire. Ending a share stops it going forward.
+Predictions are computed on your device and leave it only as part of a share you create: every share includes the next period date, and the Fertility and Full shares add the fertile window and ovulation estimate. Ending a share stops it going forward.
 
 ### How sync works
 When your devices - or you and a partner - are online at the same time, whether on the same Wi-Fi or anywhere on the internet, they find each other using a distributed hash table (DHT), similar to how BitTorrent works. Once connected, they sync directly, device to device, with no middleman.
@@ -57,7 +57,7 @@ You link your own device, or accept a partner's invite, via a one-time link or Q
 - No third-party SDKs
 - All sync traffic is encrypted end-to-end
 - Your cycle data stays on your own devices - never uploaded anywhere
-- A partner only ever sees the scope you choose, and can never edit or re-share it
+- A partner only ever sees the scope you choose and can never edit it. Anyone with the link can view a share, so send it only to people you trust
 
 See the [full privacy policy](https://peerloomllc.com/pearpetal/privacy).
 

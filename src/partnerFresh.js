@@ -17,7 +17,7 @@
 //
 // Pure, so it is tested without a network.
 
-const { addDays, diffDays, DEFAULT_PERIOD_LEN } = require('./prediction')
+const { diffDays, DEFAULT_PERIOD_LEN } = require('./prediction')
 
 const pad2 = (x) => String(x).padStart(2, '0')
 
@@ -32,39 +32,23 @@ function freshPartnerPhase (phase, predict, today) {
   const elapsed = diffDays(isoOfMs(phase.updatedAt), today)
   if (!(elapsed > 0)) return { phase, predict }
 
-  let day = phase.dayOfCycle + elapsed
-  let p = predict ? { ...predict } : predict
-  // Past the predicted next period, the owner's own prediction rolls into a new
-  // predicted cycle of the same length (prediction.js), so mirror that. The cycle
-  // length is never sent, but it falls out of the day count and the next-period
-  // date as they stood when she wrote them.
-  if (p && p.nextPeriodStart) {
-    const writtenOn = isoOfMs(phase.updatedAt)
-    const cycleStart = addDays(writtenOn, -(phase.dayOfCycle - 1))
-    const cycleLen = diffDays(cycleStart, p.nextPeriodStart)
-    if (cycleLen >= 1) {
-      let shift = 0
-      while (day > cycleLen) { day -= cycleLen; shift += cycleLen }
-      if (shift) {
-        p.rolled = true
-        for (const k of ['nextPeriodStart', 'fertileStart', 'fertileEnd', 'ovulationEst']) {
-          if (p[k]) p[k] = addDays(p[k], shift)
-        }
-      }
-    }
-  }
+  const day = phase.dayOfCycle + elapsed
+  const p = predict ? { ...predict } : predict
+  // Past the expected date with nothing new from her, the count goes on and the
+  // fertile dates go, the same as her own screen (prediction.js).
+  const past = !!(p && p.nextPeriodStart && diffDays(p.nextPeriodStart, today) > 0)
+  if (past) for (const k of ['fertileStart', 'fertileEnd', 'ovulationEst']) if (p[k]) p[k] = null
 
-  // The period length is not sent either, so the default stands in for it: a
-  // rolled-over cycle opens on a period, and a period already showing ends after it.
+  // The period length is not sent, so the default stands in for it: a period
+  // already showing ends after it.
   let name = phase.phase
-  const inPeriod = day <= DEFAULT_PERIOD_LEN && (name === 'menstrual' || p?.rolled)
-  if (inPeriod) name = 'menstrual'
+  if (past) name = 'luteal'
+  else if (day <= DEFAULT_PERIOD_LEN && name === 'menstrual') name = 'menstrual'
   else if (p && p.fertileStart && p.fertileEnd && p.ovulationEst) {
     if (diffDays(p.fertileStart, today) >= 0 && diffDays(today, p.fertileEnd) >= 0) name = 'fertile'
     else if (diffDays(today, p.ovulationEst) > 0) name = 'follicular'
     else name = 'luteal'
   }
-  if (p) delete p.rolled
   return { phase: { ...phase, phase: name, dayOfCycle: day, advancedBy: elapsed }, predict: p }
 }
 
