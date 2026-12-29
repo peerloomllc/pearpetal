@@ -340,6 +340,35 @@ async function maybeSeedOwnerState (ctx) {
 }
 function _resetOwnerSeedForTest () { _ownerSeeded = false }
 
+// What stays of an entry that was removed: its date and the flag.
+function removedDay (date) { return { date, deleted: true } }
+function removedPeriod (start) { return { start, deleted: true } }
+
+// Bring markers written by an older version into the removedDay / removedPeriod
+// form. Each keeps its old time plus 1 ms, so it replaces the old marker and still
+// loses to an entry logged again later on another device. Once per app start,
+// because a linked phone that has not updated yet can still send old ones.
+const MARKER_FIELDS = new Set(['date', 'start', 'deleted', 'pubkey', 'updatedAt', 'sig'])
+let _cleaning = null
+function _resetCleanForTest () { _cleaning = null }
+function cleanRemovedRows (ctx) {
+  if (!isDeviceLinkEnabled() || !ctx || !ctx.store) return Promise.resolve()
+  if (!_cleaning) {
+    _cleaning = (async () => {
+      const dl = await getDeviceLink(ctx)
+      if (!dl.personalBase || !dl.isWritable()) return false
+      for (const v of [...await privRows(ctx, DAY_RANGE), ...await privRows(ctx, PERIOD_RANGE)]) {
+        if (!v || !v.deleted || Object.keys(v).every((k) => MARKER_FIELDS.has(k))) continue
+        const nd = normDate(v.date || v.start)
+        if (!nd) continue
+        await ps.put(ctx, v.date ? dayKey(nd.key) : periodKey(nd.key), v.date ? removedDay(nd.iso) : removedPeriod(nd.iso), v.updatedAt + 1)
+      }
+      return true
+    })().catch(() => false).then((done) => { if (!done) _cleaning = null })
+  }
+  return _cleaning
+}
+
 // ── legacy -> personal migration (proposal decision #3, SLICE 3) ─────────────
 // One-time, on the first method call after the device-link flag is on: if this
 // device still has a legacy @peerloom/core-group private base but no personal
@@ -382,7 +411,8 @@ async function migrateIfNeeded (ctx) {
       await ps.enable(ctx)
       for (const v of days) {
         const nd = normDate(v.date); if (!nd) continue
-        const val = { date: nd.iso, createdBy: v.createdBy || pubkeyHex(ctx), createdAt: v.createdAt || Date.now(), deleted: !!v.deleted }
+        if (v.deleted) { await ps.put(ctx, dayKey(nd.key), removedDay(nd.iso)); continue }
+        const val = { date: nd.iso, createdBy: v.createdBy || pubkeyHex(ctx), createdAt: v.createdAt || Date.now(), deleted: false }
         if (v.flow !== undefined) val.flow = v.flow
         if (Array.isArray(v.symptoms)) val.symptoms = v.symptoms
         if (Array.isArray(v.mood)) val.mood = v.mood
@@ -392,7 +422,8 @@ async function migrateIfNeeded (ctx) {
       }
       for (const v of periods) {
         const ns = normDate(v.start); if (!ns) continue
-        await ps.put(ctx, periodKey(ns.key), { start: ns.iso, end: v.end ?? null, createdBy: v.createdBy || pubkeyHex(ctx), createdAt: v.createdAt || Date.now(), deleted: !!v.deleted })
+        if (v.deleted) { await ps.put(ctx, periodKey(ns.key), removedPeriod(ns.iso)); continue }
+        await ps.put(ctx, periodKey(ns.key), { start: ns.iso, end: v.end ?? null, createdBy: v.createdBy || pubkeyHex(ctx), createdAt: v.createdAt || Date.now(), deleted: false })
       }
       await ctx.localDb.put('deviceLink:migrated', { at: Date.now(), from: legacy.groupId, days: days.length, periods: periods.length })
       _migrationChecked = true
@@ -790,7 +821,12 @@ async function writeProjectionRows (ctx, groupId, scope, proj, dayRows, shareNot
   await putRow(ctx, groupId, phaseKey(), { phase: proj.phase, dayOfCycle: proj.dayOfCycle })
   if (proj.known) {
     const predict = { nextPeriodStart: proj.nextPeriodStart }
-    if (scope !== 'phase') { predict.fertileStart = proj.fertileStart; predict.fertileEnd = proj.fertileEnd; predict.ovulationEst = proj.ovulationEst }
+    if (scope !== 'phase') {
+      // Hidden on her own screen while a period is late, so not sent either.
+      predict.fertileStart = proj.late ? null : proj.fertileStart
+      predict.fertileEnd = proj.late ? null : proj.fertileEnd
+      predict.ovulationEst = proj.late ? null : proj.ovulationEst
+    }
     await putRow(ctx, groupId, predictKey(), predict)
   }
   if (scope === 'full') {
@@ -1519,7 +1555,7 @@ const methods = {
     await requirePrivate(ctx)
     const existing = await privReadRow(ctx, dayKey(nd.key))
     if (!existing) throw new Error('day not found')
-    await privPut(ctx, dayKey(nd.key), { ...existing, deleted: true })
+    await privPut(ctx, dayKey(nd.key), removedDay(nd.iso))
     await refreshShares(ctx).catch(() => {})
     return { ok: true }
   },
@@ -1620,7 +1656,7 @@ const methods = {
     // Anything cached in this process, so nothing can be served from memory
     // between the erase and the restart.
     avatarCache.clear(); avatarPending.clear()
-    _resetOwnerSeedForTest(); _resetMigrationForTest()
+    _resetOwnerSeedForTest(); _resetMigrationForTest(); _resetCleanForTest()
     await ctx.engine.close().catch(() => {})
     return { ok: true, groups, keys: keys.length }
   },
@@ -1649,7 +1685,7 @@ const methods = {
     // are marked as bleeding, so clearing them IS the removal. Refusing here would
     // leave exactly the starts a person most wants to correct untouchable.
     if (!live && !(await isInferredStart(ctx, ns.iso))) throw new Error('period not found')
-    if (live) await privPut(ctx, periodKey(ns.key), { ...existing, deleted: true })
+    if (live) await privPut(ctx, periodKey(ns.key), removedPeriod(ns.iso))
     let cleared = 0
     if (!keepDays && live) cleared = await clearFlowAcross(ctx, ns.iso, existing.end)
     // Clearing the first day of an inferred run is not enough on its own: the day
@@ -1735,7 +1771,7 @@ const methods = {
     if (nf && nf.iso !== ns.iso) {
       const oldRow = await privReadRow(ctx, periodKey(nf.key))
       if (oldRow && !oldRow.deleted) {
-        await privPut(ctx, periodKey(nf.key), { ...oldRow, deleted: true })
+        await privPut(ctx, periodKey(nf.key), removedPeriod(nf.iso))
         await clearFlowAcross(ctx, nf.iso, oldRow.end)
       }
     }
@@ -2157,10 +2193,12 @@ for (const name of Object.keys(methods)) {
   } else {
     wrapped[name] = (args, ctx) => migrateIfNeeded(ctx).then(() => {
       maybeSeedOwnerState(ctx).catch(() => {})
+      cleanRemovedRows(ctx)
       return fn(args, ctx)
     })
   }
 }
 wrapped._resetMigrationForTest = _resetMigrationForTest
+wrapped._resetCleanForTest = _resetCleanForTest
 
 module.exports = wrapped

@@ -261,6 +261,17 @@ function startWorklet (): Promise<string | null> {
 }
 export async function ensureBackendStarted () { await startWorklet() }
 
+// The app's own copy of an exported backup, written only for the share sheet.
+// Deleted when the sheet closes, at launch and on erase.
+async function deleteBackupCopies () {
+  try {
+    const dir = FileSystem.cacheDirectory!
+    for (const name of await FileSystem.readDirectoryAsync(dir)) {
+      if (name.startsWith('pearpetal-backup')) await FileSystem.deleteAsync(dir + name, { idempotent: true })
+    }
+  } catch {}
+}
+
 // Throw the worklet away and start a clean one. Used after an erase: the engine
 // has closed its corestore and the files underneath it are gone, so the running
 // worklet is finished - but the APP does not have to be. Restarting it here and
@@ -560,6 +571,7 @@ export default function Shell () {
       // devices + partner) connect directly instead of via a relay (see
       // modules/local-network). Fire-and-forget; no-op off iOS.
       requestLocalNetworkPermission()
+      deleteBackupCopies()
       // Read the persisted resolved theme first so the WebView wrapper + container
       // paint in the right colour from the first frame (no dark flash for light users).
       const saved = await AsyncStorage.getItem(THEME_KEY).catch(() => null)
@@ -747,8 +759,12 @@ export default function Shell () {
             // SAF unavailable (should not happen on Android): fall through to share.
           }
           const path = FileSystem.cacheDirectory + filename
-          await FileSystem.writeAsStringAsync(path, contents, { encoding: FileSystem.EncodingType.UTF8 })
-          if (await Sharing.isAvailableAsync()) await withPicker(() => Sharing.shareAsync(path, { mimeType: 'application/json', dialogTitle: 'Save your PearPetal backup' }))
+          try {
+            await FileSystem.writeAsStringAsync(path, contents, { encoding: FileSystem.EncodingType.UTF8 })
+            if (await Sharing.isAvailableAsync()) await withPicker(() => Sharing.shareAsync(path, { mimeType: 'application/json', dialogTitle: 'Save your PearPetal backup' }))
+          } finally {
+            await deleteBackupCopies()
+          }
           return reply(id, { ok: true })
         }
         case 'shell:import': {
@@ -856,6 +872,7 @@ export default function Shell () {
               await FileSystem.deleteAsync(FileSystem.documentDirectory + APP_STORE_DIR, { idempotent: true })
               filesGone = true
             } catch {}
+            await deleteBackupCopies()
             // Our own shell preferences: the theme and the app lock.
             try { await AsyncStorage.clear() } catch {}
             lockOnRef.current = false; setLockOn(false)

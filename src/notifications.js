@@ -97,8 +97,9 @@ function notificationEvents (pred, opts = {}) {
   // Cycle reminders are never scheduled on a low-confidence guess. The daily note
   // is not an instruction to act on, so it is allowed a short-horizon one.
   const trusted = pred.confidence !== 'low'
-  const wantPeriod = trusted && notif.period !== false // default on once enabled
-  const wantFertility = trusted && notif.fertility !== false && !pred.birthControl
+  // While a period is late there is no next date to remind about, until one is logged.
+  const wantPeriod = trusted && !pred.late && notif.period !== false // default on once enabled
+  const wantFertility = trusted && !pred.late && notif.fertility !== false && !pred.birthControl
 
   const events = []
   // `copy` overrides the category's fixed wording (the daily note writes its own);
@@ -116,10 +117,12 @@ function notificationEvents (pred, opts = {}) {
       push('period-soon', addDays(ps, -1))
       push('period-due', ps)
     }
-    if (wantFertility) {
-      if (pred.fertileStart) push('fertile-open', addDays(pred.fertileStart, k * cycleLen))
-      if (pred.ovulationEst) push('ovulation', addDays(pred.ovulationEst, k * cycleLen))
-    }
+  }
+  // This cycle only. The next window depends on a period that is not logged yet,
+  // and logging it reschedules.
+  if (wantFertility) {
+    if (pred.fertileStart) push('fertile-open', pred.fertileStart)
+    if (pred.ovulationEst) push('ovulation', pred.ovulationEst)
   }
   // The daily flower note: one garden-voice line a day over a short rolling
   // window (proposals/2026-07-30-daily-flower-note.md). Opt-in on top of the

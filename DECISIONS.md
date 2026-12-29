@@ -2,6 +2,31 @@
 
 Append-only, newest on top. Per Constitution §4.
 
+## 2026-12-29 - A late period stays late, and a removed entry is only a marker
+Tier: T2
+Context: when the expected date passed with nothing logged, the projection started
+a new cycle on its own and gave it a period, a fertile window and reminders.
+Choice:
+- `projectionFromRows` always counts from the last logged start and returns `late`
+  and `lastPeriodStart`. While late, nothing is projected past the expected date:
+  no fertile window, no calendar days ahead, no period or fertile reminders. After
+  a whole extra cycle the headline says when the last period was logged. Fertile
+  reminders are planned for the current cycle only.
+- Shared rows keep their shape. `dayOfCycle` can pass the cycle length,
+  `nextPeriodStart` can be in the past and the three fertile fields are `null`
+  while late. The partner sees the day count and the expected date. Their screen
+  does not use the word "late": that is for the owner to say.
+- A removed row is `{ date, deleted: true }` or `{ start, deleted: true }`. Markers
+  written by older versions are rewritten that way at each app start, with their old
+  `updatedAt` plus 1 ms, so a later entry from another device still wins.
+Alternatives: clearing the old log blocks, which a phone linked later needs to read
+the log from its start. Moving to a fresh base drops them and is looked at again
+with the next change to removing a device. Until then the confirmation says an
+encrypted old copy stays until "Erase everything".
+Consequences: an older partner app shows the owner's real numbers but can still
+start a new cycle by itself on days the owner's phone sends nothing. Cycles longer
+than 45 days read as late, because the projection caps the cycle length there.
+
 ## 2026-11-29 - device-link 0.2.0: no fast-forward, and every row republished once
 Tier: T3 (follows @peerloom/device-link DECISIONS 2026-11-29)
 Context: a newly linked phone could miss most of the cycle history. Autobase

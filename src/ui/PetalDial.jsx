@@ -37,8 +37,10 @@ function arcPath (r, degA, degB) {
 export default function PetalDial ({ pred, today, flower = 'rose', onTap, onDayTap, selected, hideFertile = false }) {
   const theme = useContext(ThemeContext)
   const known = !!pred?.known
-  const L = known ? (pred.cycleLen || 28) : 28
+  const cycleLen = known ? (pred.cycleLen || 28) : 28
   const dayOfCycle = known ? (pred.dayOfCycle || 1) : 1
+  // Past the expected end the ring grows with the count, so today is its last day.
+  const L = Math.max(cycleLen, dayOfCycle)
   const dayDeg = (d) => -90 + ((d - 1) / L) * 360
 
   // Interaction. onDayTap(dateIso) fires when a day on the ring is tapped (the
@@ -84,7 +86,7 @@ export default function PetalDial ({ pred, today, flower = 'rose', onTap, onDayT
   // Ovulation as a day-of-cycle (from the predicted date when known), and the
   // fertile arc around it.
   const ovDay = known
-    ? clamp(dayOfCycle + (pred.ovulationEst ? isoDiff(today, pred.ovulationEst) : (L - 14 - dayOfCycle)), 2, L - 1)
+    ? clamp(dayOfCycle + (pred.ovulationEst ? isoDiff(today, pred.ovulationEst) : (cycleLen - 14 - dayOfCycle)), 2, L - 1)
     : L - 14
   // The dial - marker AND bloom - reflects the SELECTED day (the one being viewed /
   // edited), defaulting to today. So scrubbing the ring furls and blooms the flower
@@ -116,7 +118,7 @@ export default function PetalDial ({ pred, today, flower = 'rose', onTap, onDayT
   // you have scrubbed away, to keep your bearings.
   const [px, py] = polar(R, dayDeg(selDay))
   const [tpx, tpy] = polar(R, dayDeg(dayOfCycle))
-  const ticks = Array.from({ length: L }, (_, i) => i + 1)
+  const ticks = Array.from({ length: L }, (_, i) => i + 1).filter((d) => L <= 60 || (d - 1) % 7 === 0)
 
   return (
     <div style={{ width: '100%', maxWidth: 320, margin: '0 auto' }}>

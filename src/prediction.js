@@ -99,11 +99,13 @@ function projectionFromRows (dayRows, periodRows, opts = {}) {
   let cycleLen = usable.length ? median(usable) : (clamp(prefs.avgCycleLength, 21, 45) || DEFAULT_CYCLE_LEN)
   cycleLen = Math.max(21, Math.min(45, cycleLen))
 
-  const lastStart = starts[starts.length - 1]
-  let cycleStart = lastStart
-  while (diffDays(cycleStart, today) >= cycleLen) cycleStart = addDays(cycleStart, cycleLen)
+  // Always counted from the last period she LOGGED. When the expected date passes
+  // with nothing logged the period is late: the count goes on, and nothing is
+  // projected past it until a new start is logged.
+  const cycleStart = starts[starts.length - 1]
   const dayOfCycle = Math.max(1, diffDays(cycleStart, today) + 1)
   const nextPeriodStart = addDays(cycleStart, cycleLen)
+  const late = Math.max(0, diffDays(nextPeriodStart, today))
 
   // Ovulation: BBT-confirmed if we have a shift this cycle, else calendar
   // (next period minus the luteal length). Confidence rises with data.
@@ -125,13 +127,16 @@ function projectionFromRows (dayRows, periodRows, opts = {}) {
 
   let phase
   if (anyFlowDays.has(today) || dayOfCycle <= periodLen) phase = 'menstrual'
+  else if (late) phase = 'luteal'
   else if (diffDays(fertileStart, today) >= 0 && diffDays(today, fertileEnd) >= 0) phase = 'fertile'
   else if (diffDays(today, ovulationEst) > 0) phase = 'follicular'
   else phase = 'luteal'
 
   return {
     known: true, phase, dayOfCycle, cycleLen, periodLen,
+    lastPeriodStart: cycleStart,
     nextPeriodStart, daysUntilNextPeriod: diffDays(today, nextPeriodStart),
+    late, // days past the expected start with no period logged; 0 when not late
     ovulationEst, ovulationSource: bbtOv ? 'bbt' : 'calendar',
     fertileStart, fertileEnd, confidence,
     conditions, uncertain, birthControl,
@@ -144,6 +149,7 @@ function projectionFromRows (dayRows, periodRows, opts = {}) {
 // log in the UI. Fertile / ovulation are projected both ways (they are never logged).
 // Returns { period, fertile, ovulation } as Sets of ISO dates. Birth control
 // suppresses fertile / ovulation (the framing does not apply), matching the dial.
+// While a period is late nothing is projected past it: the next one has no date yet.
 function projectCalendar (pred, startIso, endIso) {
   const out = { period: new Set(), fertile: new Set(), ovulation: new Set() }
   if (!pred || !pred.known || !pred.nextPeriodStart) return out
@@ -156,7 +162,8 @@ function projectCalendar (pred, startIso, endIso) {
   const anchorFs = pred.fertileStart ? isoToDays(pred.fertileStart) : null
   const anchorFe = pred.fertileEnd ? isoToDays(pred.fertileEnd) : null
   for (let k = -6; k <= 6; k++) {
-    if (k >= 0) for (let d = 0; d < pLen; d++) { const n = anchorP + k * L + d; if (within(n)) out.period.add(daysToIso(n)) }
+    if (pred.late && k > 0) break
+    if (k >= 0 && !pred.late) for (let d = 0; d < pLen; d++) { const n = anchorP + k * L + d; if (within(n)) out.period.add(daysToIso(n)) }
     if (!pred.birthControl) {
       if (anchorO != null) { const n = anchorO + k * L; if (within(n)) out.ovulation.add(daysToIso(n)) }
       if (anchorFs != null && anchorFe != null) for (let n = anchorFs + k * L; n <= anchorFe + k * L; n++) if (within(n)) out.fertile.add(daysToIso(n))
@@ -179,7 +186,8 @@ function cycleSlotOn (pred, dateIso) {
   const pLen = pred.periodLen || DEFAULT_PERIOD_LEN
   const d = isoToDays(dateIso)
   const anchorP = isoToDays(pred.nextPeriodStart)
-  const k = Math.floor((d - anchorP) / L)
+  // A late period: still the same cycle, however far past its expected end.
+  const k = pred.late && d >= anchorP ? -1 : Math.floor((d - anchorP) / L)
   const cycleStart = anchorP + k * L
   const dayOfCycle = d - cycleStart + 1
   const daysToNextPeriod = cycleStart + L - d
@@ -192,6 +200,7 @@ function cycleSlotOn (pred, dateIso) {
   const inFertile = !pred.birthControl && pred.fertileStart && pred.fertileEnd &&
     d >= isoToDays(pred.fertileStart) + j * L && d <= isoToDays(pred.fertileEnd) + j * L
   if (dayOfCycle <= pLen) phase = 'menstrual'
+  else if (pred.late && d >= anchorP) phase = 'luteal'
   else if (inFertile) phase = 'fertile'
   else if (ov == null || d < ov) phase = 'follicular'
   else phase = 'luteal'

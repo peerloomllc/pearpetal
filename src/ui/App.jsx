@@ -169,11 +169,11 @@ function Chip ({ active, onClick, children, color, style }) {
     }}>{children}</button>
   )
 }
-// Compact icon-only action button (share row: QR / copy / revoke).
+// Icon-only action button (share row: QR / copy / revoke).
 function IconBtn ({ children, onClick, label, color, active, disabled }) {
   return (
     <button onClick={(e) => { haptic('light'); onClick && onClick(e) }} aria-label={label} title={label} disabled={disabled} style={{
-      width: 34, height: 34, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
+      width: 44, height: 44, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
       borderRadius: radius.full, cursor: disabled ? 'default' : 'pointer', padding: 0,
       background: active ? colors.primary : colors.surface.input,
       border: `1px solid ${active ? colors.primary : colors.border}`,
@@ -722,6 +722,7 @@ function Sharing ({ onClose, onOpenPartner }) {
   const [qrFor, setQrFor] = useState(null)
   const [creating, setCreating] = useState(false)
   const [busyRevoke, setBusyRevoke] = useState(null)
+  const [asking, setAsking] = useState(null) // the pop-up before a share ends or is removed
   const [joinOpen, setJoinOpen] = useState(false)
   const loadSeq = useRef(0)
   const mounted = useRef(true)
@@ -769,6 +770,23 @@ function Sharing ({ onClose, onOpenPartner }) {
     setBusyRevoke(groupId)
     try { await call('share:remove', { groupId }); haptic('warn'); await load() } catch (e) { setErr(e.message) } finally { setBusyRevoke(null) }
   }
+  const askRevoke = (s) => {
+    const names = (s.joiners || []).map((j) => j.name).filter(Boolean)
+    setAsking({
+      title: names.length ? `End sharing with ${names.join(', ')}?` : 'End this share?',
+      text: 'They will see that sharing ended and get no more updates. They keep what already reached their phone. This cannot be undone.',
+      confirmLabel: 'End share',
+      closeLabel: 'Keep sharing',
+      onConfirm: () => { setAsking(null); revoke(s.groupId) },
+    })
+  }
+  const askRemove = (s) => setAsking({
+    title: 'Remove this share?',
+    text: 'It goes from this list for good. If they have not opened the app since you ended it, they may never see that sharing ended.',
+    confirmLabel: 'Remove',
+    closeLabel: 'Keep it',
+    onConfirm: () => { setAsking(null); remove(s.groupId) },
+  })
   const activeShares = shares.filter((s) => !s.revoked)
   const endedShares = shares.filter((s) => s.revoked)
   const copy = async (code) => { try { await navigator.clipboard.writeText(code); haptic('success') } catch { call('shell:share', { text: code }).catch(() => {}) } }
@@ -804,7 +822,7 @@ function Sharing ({ onClose, onOpenPartner }) {
           </div>
         )}
         <Btn onClick={create} disabled={creating} style={{ opacity: creating ? 0.6 : 1 }}>{creating ? 'Creating…' : 'Create a share link'}</Btn>
-        <div style={{ color: colors.text.muted, fontSize: 12 }}>Anyone with the link can view what you choose to share, so send it only to people you trust. They can view but never edit, and cannot re-share access to anyone else. Your full log stays on your devices, and your written notes with it unless you switch them on above. Revoking stops future updates, but cannot unsend what was already received.</div>
+        <div style={{ color: colors.text.muted, fontSize: 12 }}>Anyone with the link can view what you choose to share, so send it only to people you trust. They can view but never edit. Your full log stays on your devices, and your written notes with it unless you switch them on above. Revoking stops future updates, but cannot unsend what was already received.</div>
       </div>
 
       {activeShares.length > 0 && (
@@ -830,7 +848,7 @@ function Sharing ({ onClose, onOpenPartner }) {
                   <div style={{ display: 'flex', gap: spacing.xs, flexShrink: 0 }}>
                     <IconBtn label='Show QR' onClick={() => setQrFor(s.groupId)} active={on}><QrCode size={18} weight={on ? 'fill' : 'regular'} /></IconBtn>
                     <IconBtn label='Copy link' onClick={() => copy(shareUrl(s.inviteKey))}><Copy size={18} /></IconBtn>
-                    <IconBtn label='Revoke share' onClick={() => revoke(s.groupId)} disabled={busyRevoke === s.groupId} color={colors.error}><Trash size={18} /></IconBtn>
+                    <IconBtn label='Revoke share' onClick={() => askRevoke(s)} disabled={busyRevoke === s.groupId} color={colors.error}><Trash size={18} /></IconBtn>
                   </div>
                 </div>
                 {/* Only Full carries notes, and only this share's own switch says
@@ -903,7 +921,7 @@ function Sharing ({ onClose, onOpenPartner }) {
                   <div style={{ color: colors.text.muted, fontSize: 12 }}>Ended{s.revokedAt ? ` ${sharedOn(s.revokedAt)}` : ''} · no longer updating</div>
                   {s.madeHere === false && !s.endedForThem && <div style={{ color: colors.text.muted, fontSize: 12 }}>Ends for them when your other phone next connects</div>}
                 </div>
-                <IconBtn label='Remove permanently' onClick={() => remove(s.groupId)} disabled={busyRevoke === s.groupId} color={colors.error}><Trash size={18} /></IconBtn>
+                <IconBtn label='Remove permanently' onClick={() => askRemove(s)} disabled={busyRevoke === s.groupId} color={colors.error}><Trash size={18} /></IconBtn>
               </div>
             )
           })}
@@ -928,6 +946,7 @@ function Sharing ({ onClose, onOpenPartner }) {
       </div>
       {err && <div style={{ color: colors.error, textAlign: 'center', fontSize: 14 }}>{err}</div>}
       {joinOpen && <JoinPartnerSheet onClose={() => setJoinOpen(false)} onJoined={(groupId) => { setJoinOpen(false); onOpenPartner(groupId) }} />}
+      {asking && <SeederModal {...asking} danger onClose={() => setAsking(null)} />}
       {qrFor && (() => { const sh = shares.find((s) => s.groupId === qrFor); return sh ? <ShareQrSheet share={sh} onClose={() => setQrFor(null)} /> : null })()}
     </div>
   )
@@ -1145,6 +1164,7 @@ function PartnerView ({ groupId, onClose, onLeft }) {
   // projection, so there is nothing of this person's own to lose, and the invite
   // is re-derived from what this device already stored - their partner does not
   // have to send anything.
+  const [askLeave, setAskLeave] = useState(false)
   const [repairing, setRepairing] = useState(false)
   const repair = async () => {
     setRepairing(true); setErr('')
@@ -1159,6 +1179,9 @@ function PartnerView ({ groupId, onClose, onLeft }) {
   // when absent. The owner's flower species is a device-local pref (never shared),
   // so the partner dial uses the default.
   const rawCycleLen = phase ? (phase.dayOfCycle || 1) + (predict?.nextPeriodStart ? isoDiff(todayIso(), predict.nextPeriodStart) : 14) : 28
+  // Past the expected date with no period logged. Said as a plain date, never as
+  // "late": that is for the owner to say.
+  const pastExpected = !data?.revoked && !!predict?.nextPeriodStart && predict.nextPeriodStart < todayIso()
   const partnerPred = phase ? {
     known: true,
     phase: phase.phase,
@@ -1195,14 +1218,14 @@ function PartnerView ({ groupId, onClose, onLeft }) {
           <div style={{ color: colors.text.secondary, fontSize: 13, lineHeight: 1.45 }}>
             {data.ownerName ? `${data.ownerName} stopped sharing their cycle` : 'This person stopped sharing their cycle'}{data.revokedAt ? ` on ${sharedOn(data.revokedAt)}` : ''}. What you see below is the last update you received.
           </div>
-          <Btn kind='ghost' onClick={leave} style={{ color: colors.error, marginTop: spacing.xs }}>Remove</Btn>
+          <Btn kind='ghost' onClick={() => setAskLeave(true)} style={{ color: colors.error, marginTop: spacing.xs }}>Remove</Btn>
         </div>
       )}
       {data && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: spacing.lg, opacity: data.revoked ? 0.5 : 1 }}>
           {phase && (
             <div style={{ ...card, display: 'flex', flexDirection: 'column', alignItems: 'stretch' }}>
-              <PetalDial pred={partnerPred} today={todayIso()} flower='rose' />
+              <PetalDial pred={partnerPred} today={todayIso()} flower='rose' hideFertile={pastExpected} />
             </div>
           )}
           <div style={{ ...card, display: 'flex', flexDirection: 'column', gap: spacing.sm }}>
@@ -1223,7 +1246,7 @@ function PartnerView ({ groupId, onClose, onLeft }) {
           )}
           {predict && (
             <div style={{ ...card, display: 'flex', flexDirection: 'column', gap: spacing.sm }}>
-              {predict.nextPeriodStart && <Row label='Next period' value={fmtDate(predict.nextPeriodStart)} />}
+              {predict.nextPeriodStart && <Row label='Next period' value={`${pastExpected ? 'Expected ' : ''}${fmtDate(predict.nextPeriodStart)}`} />}
               {predict.fertileStart && <Row label='Fertile window' value={`${fmtDate(predict.fertileStart)} - ${fmtDate(predict.fertileEnd)}`} />}
               {predict.ovulationEst && <Row label='Ovulation (est.)' value={fmtDate(predict.ovulationEst)} />}
             </div>
@@ -1237,8 +1260,15 @@ function PartnerView ({ groupId, onClose, onLeft }) {
             </div>
           )}
           <div style={{ color: colors.text.muted, fontSize: 12, textAlign: 'center' }}>They chose to share {data.scope || 'this'}{data.notes ? ', including the notes they write' : ''}. You cannot see their full log.</div>
-          {!data.revoked && <Btn kind='ghost' onClick={leave} style={{ color: colors.error }}>Stop viewing</Btn>}
+          {!data.revoked && <Btn kind='ghost' onClick={() => setAskLeave(true)} style={{ color: colors.error }}>Stop viewing</Btn>}
         </div>
+      )}
+      {askLeave && (
+        <SeederModal danger
+          title={data?.revoked ? 'Remove this cycle?' : 'Stop viewing this cycle?'}
+          text={data?.revoked ? 'The last update you received goes from this phone. You cannot get it back.' : 'It goes from this phone. To see it again you need their link.'}
+          confirmLabel={data?.revoked ? 'Remove' : 'Stop viewing'} closeLabel='Keep it'
+          onConfirm={() => { setAskLeave(false); leave() }} onClose={() => setAskLeave(false)} />
       )}
       {err && <div style={{ color: colors.error, textAlign: 'center', fontSize: 14 }}>{err}</div>}
     </div>
@@ -1455,7 +1485,7 @@ function DayEditorSheet ({ date, setDate, onSaved, onClose, onEditPeriod }) {
               {anythingLogged && (confirmDel ? (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: spacing.sm, borderTop: `1px solid ${colors.divider}`, paddingTop: spacing.md }}>
                   <div style={{ color: colors.text.secondary, fontSize: 13, textAlign: 'center', lineHeight: 1.5 }}>
-                    {date === todayIso() ? 'Remove everything logged today?' : `Remove everything logged on ${fmtDate(date)}?`} The flow, symptoms and notes on this day go. A period you logged stays in Your periods.
+                    {date === todayIso() ? 'Remove everything logged today?' : `Remove everything logged on ${fmtDate(date)}?`} The flow, symptoms and notes on this day go. A period you logged stays in Your periods. An encrypted old copy stays inside the app on each of your phones until you use Erase everything there.
                   </div>
                   <Btn onClick={() => removeDay(close)} disabled={removing} style={{ background: colors.error, opacity: removing ? 0.6 : 1 }}>{removing ? 'Removing…' : 'Remove'}</Btn>
                   <Btn kind='ghost' onClick={() => setConfirmDel(false)}>Keep it</Btn>
@@ -1579,12 +1609,14 @@ function PregnancyView ({ preg, flower, onSettings }) {
 function CycleSummary ({ pred, today, flower, onSettings, onConditions, onScrub, selected, onEditPeriod, onInfo, onFlowerTap, onHistory, historyStats }) {
   if (!pred) return null
   const days = pred.daysUntilNextPeriod
-  const nextLabel = days <= 0 ? 'expected now' : days === 1 ? 'in 1 day' : `in ${days} days`
+  const nextLabel = days <= 0 ? 'expected today' : days === 1 ? 'in 1 day' : `in ${days} days`
+  const late = pred.late || 0
+  const longLate = late > pred.cycleLen // a whole extra cycle: most likely one was never logged
   return (
     <div style={{ ...card, paddingTop: TOGGLE_INSET, position: 'relative', display: 'flex', flexDirection: 'column', gap: spacing.md, alignItems: 'stretch' }}>
       <button onClick={() => { haptic('light'); onFlowerTap && onFlowerTap() }} aria-label='Change flower' style={{ position: 'absolute', top: spacing.md, left: spacing.md, zIndex: 1, background: 'none', border: 'none', padding: spacing.xs, cursor: 'pointer', display: 'flex', alignItems: 'center' }}><FlowerThumb flower={flower} size={26} /></button>
       <button onClick={() => { haptic('light'); onInfo && onInfo() }} aria-label='How to read the dial' style={{ position: 'absolute', top: spacing.md, right: spacing.md, zIndex: 1, background: 'none', border: 'none', padding: spacing.xs, color: colors.text.muted, cursor: 'pointer', display: 'flex' }}><Info size={20} /></button>
-      <PetalDial pred={pred} today={today} flower={flower} onDayTap={onScrub} selected={selected} hideFertile={pred.birthControl} />
+      <PetalDial pred={pred} today={today} flower={flower} onDayTap={onScrub} selected={selected} hideFertile={pred.birthControl || late > 0} />
       {!pred.known ? (
         <>
           <div style={{ fontSize: 20, fontWeight: 600, textAlign: 'center' }}>Learning your cycle</div>
@@ -1594,11 +1626,19 @@ function CycleSummary ({ pred, today, flower, onSettings, onConditions, onScrub,
         </>
       ) : (
         <>
-          <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'center', gap: spacing.sm, marginTop: `-${spacing.sm}px` }}>
-            <span style={{ fontSize: 26, fontWeight: 600, color: PHASE_COLOR[pred.phase] || colors.text.primary }}>{PHASE_LABEL[pred.phase] || pred.phase}</span>
-            <span style={{ color: colors.text.muted, fontSize: 14 }}>· day {pred.dayOfCycle}</span>
-          </div>
-          {!pred.birthControl && pred.goal === 'conceive' && <div style={{ textAlign: 'center', color: colors.primary, fontSize: 12 }}>Your fertile window is your best chance to conceive.</div>}
+          {late > 0 ? (
+            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: spacing.sm, marginTop: `-${spacing.sm}px`, textAlign: 'center' }}>
+              <span style={{ fontSize: 22, fontWeight: 600, color: colors.text.primary }}>{longLate ? `No period logged since ${fmtDate(pred.lastPeriodStart)}` : `Period ${late} day${late === 1 ? '' : 's'} late`}</span>
+              <span style={{ color: colors.text.muted, fontSize: 14 }}>Day {pred.dayOfCycle} of this cycle</span>
+              <Btn onClick={onEditPeriod} style={{ padding: `8px 20px` }}>Log period</Btn>
+            </div>
+          ) : (
+            <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'center', gap: spacing.sm, marginTop: `-${spacing.sm}px` }}>
+              <span style={{ fontSize: 26, fontWeight: 600, color: PHASE_COLOR[pred.phase] || colors.text.primary }}>{PHASE_LABEL[pred.phase] || pred.phase}</span>
+              <span style={{ color: colors.text.muted, fontSize: 14 }}>· day {pred.dayOfCycle}</span>
+            </div>
+          )}
+          {!late && !pred.birthControl && pred.goal === 'conceive' && <div style={{ textAlign: 'center', color: colors.primary, fontSize: 12 }}>Your fertile window is your best chance to conceive.</div>}
           {!pred.birthControl && pred.goal === 'avoid' && <div style={{ textAlign: 'center', color: colors.warn, fontSize: 12, fontWeight: 500 }}>Not contraception. Do not rely on this to avoid pregnancy.</div>}
           {/* No Add/Adjust period button here once the cycle is known: day-to-day
               use is logging flow, which starts a period implicitly. Correcting a
@@ -1606,9 +1646,9 @@ function CycleSummary ({ pred, today, flower, onSettings, onConditions, onScrub,
               rest of the "fix my data" actions. The learning state above still
               offers it up front - there it IS the primary action. */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: spacing.sm, borderTop: `1px solid ${colors.divider}`, paddingTop: spacing.md }}>
-            <Row label='Next period' value={`${fmtDate(pred.nextPeriodStart)} · ${nextLabel}`} />
-            {!pred.birthControl && <Row label='Fertile window' value={`${fmtDate(pred.fertileStart)} - ${fmtDate(pred.fertileEnd)}`} accent={pred.goal === 'conceive'} />}
-            {!pred.birthControl && <Row label={pred.ovulationSource === 'bbt' ? 'Ovulation (from BBT)' : 'Ovulation (est.)'} value={fmtDate(pred.ovulationEst)} />}
+            {!longLate && <Row label='Next period' value={late ? `Expected ${fmtDate(pred.nextPeriodStart)}` : `${fmtDate(pred.nextPeriodStart)} · ${nextLabel}`} />}
+            {!late && !pred.birthControl && <Row label='Fertile window' value={`${fmtDate(pred.fertileStart)} - ${fmtDate(pred.fertileEnd)}`} accent={pred.goal === 'conceive'} />}
+            {!late && !pred.birthControl && <Row label={pred.ovulationSource === 'bbt' ? 'Ovulation (from BBT)' : 'Ovulation (est.)'} value={fmtDate(pred.ovulationEst)} />}
             {onHistory && (
               <button onClick={onHistory} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: 'none', border: 'none', padding: 0, margin: 0, cursor: 'pointer', width: '100%', textAlign: 'left' }}>
                 <span style={{ color: colors.text.secondary, fontSize: 14 }}>Your cycles</span>
@@ -1623,7 +1663,9 @@ function CycleSummary ({ pred, today, flower, onSettings, onConditions, onScrub,
               </button>
             )}
           </div>
-          {pred.birthControl
+          {late > 0
+            ? <div style={{ color: colors.text.muted, fontSize: 11, textAlign: 'center' }}>Your next dates come back once you log a period.</div>
+            : pred.birthControl
             ? <div style={{ color: colors.text.muted, fontSize: 11, textAlign: 'center' }}>On hormonal birth control, ovulation is usually suppressed, so fertile-window estimates are hidden.</div>
             : <div style={{ color: colors.text.muted, fontSize: 11, textAlign: 'center', lineHeight: 1.45 }}>
                 {pred.uncertain
@@ -3914,7 +3956,7 @@ export default function App () {
       {/* Not over anything else that is open: it waits. */}
       {newNotes && showNav && screen === 'main' && !periodSheet && !daySheet && !dialInfo && !flowerSheet && <WhatsNewModal sections={newNotes} onClose={() => setNewNotes(null)} />}
       <DonationReminderModal open={donateReminder && !newNotes} onDonate={() => { setDonateReminder(false); setScreen('about') }} onDismiss={() => setDonateReminder(false)} />
-      {periodSheet && <PeriodSheet defaultStart={pred?.known ? addDaysIso(todayIso(), -((pred.dayOfCycle || 1) - 1)) : todayIso()} onClose={() => setPeriodSheet(false)} onSaved={(start) => { setView('dial'); setDate(start <= todayIso() ? start : todayIso()); refresh() }} />}
+      {periodSheet && <PeriodSheet defaultStart={pred?.known && pred.daysUntilNextPeriod > 0 ? addDaysIso(todayIso(), -((pred.dayOfCycle || 1) - 1)) : todayIso()} onClose={() => setPeriodSheet(false)} onSaved={(start) => { setView('dial'); setDate(start <= todayIso() ? start : todayIso()); refresh() }} />}
       {/* A ref, not state: BottomSheet's close captures onClose at click time, so a
           state flag set in the same handler would still read stale here. */}
       {daySheet && <DayEditorSheet date={date} setDate={setDate} onSaved={refresh} onEditPeriod={() => { dayToPeriod.current = true }}

@@ -5,7 +5,6 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const { freshPartnerPhase } = require('../src/partnerFresh')
-const { addDays } = require('../src/prediction')
 
 // Noon local time on an ISO date, so the written-on date is unambiguous.
 const at = (iso) => new Date(iso + 'T12:00:00').getTime()
@@ -49,16 +48,27 @@ test('a period showing ends after the default length', () => {
   assert.equal(freshPartnerPhase(phase, predict, '2026-10-07').phase.phase, 'follicular')
 })
 
-test('past the predicted period it rolls into a new predicted cycle, like her own screen', () => {
+test('past the predicted period the count goes on and the fertile dates go, like her own screen', () => {
   // Day 20 on 10-20 with the next period 10-29 means a 28-day cycle from 10-01.
   const phase = { phase: 'luteal', dayOfCycle: 20, updatedAt: at('2026-10-20') }
   const predict = { nextPeriodStart: '2026-10-29', ovulationEst: '2026-10-15', fertileStart: '2026-10-10', fertileEnd: '2026-10-16' }
   const r = freshPartnerPhase(phase, predict, '2026-10-31')
-  assert.equal(r.phase.dayOfCycle, 3)
-  assert.equal(r.phase.phase, 'menstrual')
-  assert.equal(r.predict.nextPeriodStart, addDays('2026-10-29', 28))
-  assert.equal(r.predict.ovulationEst, addDays('2026-10-15', 28))
-  assert.equal(r.predict.rolled, undefined)
+  assert.equal(r.phase.dayOfCycle, 31)
+  assert.equal(r.phase.phase, 'luteal')
+  assert.equal(r.predict.nextPeriodStart, '2026-10-29')
+  assert.equal(r.predict.fertileStart, null)
+  assert.equal(r.predict.fertileEnd, null)
+  assert.equal(r.predict.ovulationEst, null)
+  // On the expected day itself nothing is late yet.
+  assert.equal(freshPartnerPhase(phase, predict, '2026-10-29').predict.ovulationEst, '2026-10-15')
   // The stored copy is not changed.
-  assert.equal(predict.nextPeriodStart, '2026-10-29')
+  assert.equal(predict.ovulationEst, '2026-10-15')
+})
+
+test('a phase-only share past the predicted period', () => {
+  const phase = { phase: 'fertile', dayOfCycle: 14, updatedAt: at('2026-10-14') }
+  const r = freshPartnerPhase(phase, { nextPeriodStart: '2026-10-29' }, '2026-11-02')
+  assert.equal(r.phase.dayOfCycle, 33)
+  assert.equal(r.phase.phase, 'luteal')
+  assert.deepEqual(r.predict, { nextPeriodStart: '2026-10-29' })
 })

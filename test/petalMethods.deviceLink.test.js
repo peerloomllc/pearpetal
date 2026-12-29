@@ -229,3 +229,67 @@ test('cycle:status answers from the bootstrap row and carries the partner count'
     assert.equal(s1.partners, 1, 'an owner can also be viewing a partner')
   })
 })
+
+// --- what a removed entry leaves behind --------------------------------------
+const { signValue } = require('@peerloom/core/records')
+const { currentDeviceLink } = require('../src/deviceLink')
+const b4a = require('b4a')
+const ENVELOPE = ['pubkey', 'sig', 'updatedAt']
+const contentOf = (row) => Object.fromEntries(Object.entries(row).filter(([k]) => !ENVELOPE.includes(k)))
+const stored = async (engine, key) => (await engine.localDb.get(key))?.value
+
+test('a removed day or period leaves only its date and the flag', async () => {
+  await withDeviceLink(async ({ engine, call }) => {
+    await call('cycle:create', {})
+    await call('day:set', { date: '2026-07-20', flow: 'light', symptoms: ['cramps'], mood: ['low'], notes: 'private words', bbt: 36.5 })
+    await call('day:delete', { date: '2026-07-20' })
+    await call('day:getAll', {})
+    assert.deepEqual(contentOf(await stored(engine, 'day:20260720')), { date: '2026-07-20', deleted: true })
+
+    await call('period:log', { start: '2026-07-01', end: '2026-07-03' })
+    await call('period:delete', { start: '2026-07-01' })
+    await call('period:getAll', {})
+    assert.deepEqual(contentOf(await stored(engine, 'period:20260701')), { start: '2026-07-01', deleted: true })
+
+    await call('period:log', { start: '2026-06-01', end: '2026-06-03' })
+    await call('period:log', { start: '2026-06-02', end: '2026-06-04', from: '2026-06-01' })
+    await call('period:getAll', {})
+    assert.deepEqual(contentOf(await stored(engine, 'period:20260601')), { start: '2026-06-01', deleted: true })
+
+    await call('day:set', { date: '2026-07-20', flow: 'heavy' })
+    const again = await call('day:get', { date: '2026-07-20' })
+    assert.equal(again.flow, 'heavy')
+    assert.equal(again.notes, undefined)
+  })
+})
+
+test('markers from an older version take the new form, and never win over a later entry', async () => {
+  await withDeviceLink(async ({ engine, call }) => {
+    await call('cycle:create', {})
+    await call('day:getAll', {})
+    const pubkey = b4a.toString(engine.identity.publicKey, 'hex')
+    const at = Date.now() - 60000
+    const append = (key, value, updatedAt) => currentDeviceLink().personalBase.append({
+      op: 'put', type: key.split(':')[0], key, value: signValue({ ...value, pubkey, updatedAt }, engine.identity.secretKey),
+    })
+    const oldDay = { date: '2026-07-21', flow: 'light', notes: 'private words', createdBy: pubkey, createdAt: at, deleted: true }
+    await append('day:20260721', oldDay, at)
+    await append('period:20260710', { start: '2026-07-10', end: '2026-07-12', createdBy: pubkey, createdAt: at, deleted: true }, at)
+    petalMethods._resetCleanForTest() // the next app start
+
+    let day
+    for (let i = 0; i < 100; i++) {
+      await call('day:getAll', {})
+      day = await stored(engine, 'day:20260721')
+      if (day?.updatedAt === at + 1 && (await stored(engine, 'period:20260710'))?.updatedAt === at + 1) break
+      await new Promise((res) => setTimeout(res, 20))
+    }
+    assert.deepEqual(contentOf(day), { date: '2026-07-21', deleted: true })
+    assert.equal(day.updatedAt, at + 1)
+    assert.deepEqual(contentOf(await stored(engine, 'period:20260710')), { start: '2026-07-10', deleted: true })
+
+    // Logged again on another phone after the removal, arriving after the clean-up.
+    await append('day:20260721', { date: '2026-07-21', flow: 'heavy', deleted: false }, at + 1000)
+    assert.equal((await call('day:get', { date: '2026-07-21' })).flow, 'heavy')
+  })
+})
