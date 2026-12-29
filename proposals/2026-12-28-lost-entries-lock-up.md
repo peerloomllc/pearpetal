@@ -61,6 +61,10 @@ is on disk, which also covers a crash within 200 ms of a write. It is still open
 `rocksdb-native` with `flushWAL`: hypercore-storage 3.6.0 asks for 3.21.1 or
 newer and PearPetal has 3.17.2. So each app needs a new native build.
 
+**Added for PearOffice.** The wrapper also checks once right after a base opens: the log may
+have heard of the lost entries before that. PearOffice keeps its derived writer keys, because
+linked devices are let into a new file under those keys (peerloom-core PR #36).
+
 ## Not covered
 
 A device that wrote before reaching the others has two histories. Part 1 cannot
