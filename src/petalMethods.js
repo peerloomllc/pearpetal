@@ -1732,6 +1732,14 @@ const methods = {
     return { available: !!phrase, phrase: phrase || null }
   },
 
+  // Whether there is a phrase, without giving it: the shell asks for the phone's
+  // unlock before it passes on recovery:getPhrase.
+  'recovery:available': async (_args, ctx) => ({ available: (await methods['recovery:getPhrase']({}, ctx)).available }),
+
+  // Linked devices the person has not been told about, and that they have been.
+  'device:new': async (_args, ctx) => (isDeviceLinkEnabled() && await ps.exists(ctx) ? ps.newDevices(ctx) : []),
+  'device:seen': async ({ pubkeys }, ctx) => { await ps.devicesSeen(ctx, Array.isArray(pubkeys) ? pubkeys : []); return { ok: true } },
+
   // { removed }: this device was removed on another of the person's devices.
   'device:status': async (_args, ctx) => {
     if (!isDeviceLinkEnabled() || !(await ps.exists(ctx))) return { removed: false }

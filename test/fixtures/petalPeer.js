@@ -42,6 +42,11 @@ const testMethods = {
     for await (const { key, value } of base.view.createReadStream()) out[key.toString()] = value
     return out
   },
+  // The first ten minutes after this phone was linked are over (src/deviceNotice.js).
+  'test:settled': async (_args, ctx) => {
+    const { KNOWN_KEY } = require('../../src/deviceNotice')
+    await ctx.localDb.put(KNOWN_KEY, { ...(await ctx.localDb.get(KNOWN_KEY)).value, until: 0 })
+  },
 }
 const engine = createGroupEngine({
   appId: 'pearpetal',

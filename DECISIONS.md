@@ -2,6 +2,30 @@
 
 Append-only, newest on top. Per Constitution §4.
 
+## 2026-12-30 - The phone's unlock, and telling the other devices
+Tier: T2
+Context: the app lock should be offered during setup, cover the same things on every
+phone, and what hands over the log should need the phone's unlock.
+Choice:
+- **The code for another device, the recovery phrase and an export** each ask for the
+  phone's unlock, with the app lock on or off. The check is in the shell
+  (`ASK_FIRST` in `app/index.tsx`). A phone without a screen
+  lock is not asked: there is nothing to ask for, and nobody may be locked out.
+- **Turning the app lock off** asks for it too. Turning it on also turns on Discreet.
+  An update changes neither.
+- **New device linked** is worked out on each device from its own list of known
+  devices (`src/deviceNotice.js`, localDb), not sent as a row, so older versions are not
+  affected. A device is known by its writer key or its app key, because a move after a
+  removal gives every phone a new writer key. The pop-up stays until OK. The
+  notification only comes while the app still runs in the background: Android stops it
+  after about ten seconds, and iPhones sooner.
+- **The app switcher.** On iPhone the app covers itself when it is not in front.
+  Android is told to keep no picture (`plugins/with-android-no-recents-picture.js`).
+- **While locked** the page is hidden as well as covered, for screen readers and
+  keyboards.
+Alternatives: a row in the log that announces each device, which older versions would
+have to skip.
+
 ## 2026-12-29 - The other phone asks before it links
 Tier: T3
 Context: linking a phone needed nothing but the code.

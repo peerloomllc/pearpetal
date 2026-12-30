@@ -16,6 +16,7 @@ import jsQR from 'jsqr'
 import { call, on, haptic } from './ipc.js'
 import { colors, spacing, radius, MONO, applyThemePref, loadThemePref, resolveTheme, onSystemThemeChange } from './theme.js'
 import { projectCalendar } from '../prediction.js'
+import { describe as reminderText } from '../notifications.js'
 import PetalDial, { PregnancyDial, FlowerThumb, ThemeContext, isoDiff, addDaysIso } from './PetalDial.jsx'
 import { FLOWER_KEYS, flowerLabel } from './flowers.js'
 import { shareCardExtras } from './shareCard.js'
@@ -528,7 +529,7 @@ function Onboarding ({ onReady, onViewerReady, onStartSetup }) {
       {phase === 'link' && (
         <div style={{ ...card, display: 'flex', flexDirection: 'column', gap: spacing.md }}>
           <div style={{ color: colors.text.secondary, fontSize: 14 }}>
-            On your other device: PearPetal → Settings → Your devices. Scan the QR it shows, or paste its link here. Your full cycle then lives on both devices.
+            On your other device: PearPetal → Settings → Your devices → Show the code. Scan the QR it shows, or paste its link here. Your full cycle then lives on both devices.
           </div>
           <textarea value={code} onChange={(e) => setCode(e.target.value)} placeholder='Paste device link' rows={3}
             style={{ background: colors.surface.input, color: colors.text.primary, border: `1px solid ${colors.border}`, borderRadius: radius.lg, padding: spacing.md, resize: 'none' }} />
@@ -548,10 +549,11 @@ function Onboarding ({ onReady, onViewerReady, onStartSetup }) {
 // --- first-run setup wizard --------------------------------------------------
 // Runs right after "Track my cycle" (which created the private base). Name/photo
 // is collected earlier in Onboarding (it applies to viewers too), so this covers
-// goal, last period, and reminders - or restoring a backup on the first step - so
+// goal, last period, app lock and reminders - or restoring a backup on the first step,
+// which goes on at the app lock - so
 // the user lands on a MEANINGFUL dial instead of an empty "Learning your cycle".
 // Reuses the same controls as Settings; T1, no wire change.
-const SETUP_STEPS = ['start', 'goal', 'period', 'reminders', 'done']
+const SETUP_STEPS = ['start', 'goal', 'period', 'lock', 'reminders', 'done']
 
 function StepDots ({ n, i }) {
   return (
@@ -572,15 +574,25 @@ function SetupWizard ({ onDone }) {
   const [pendingImport, setPendingImport] = useState(null) // encrypted backup awaiting its password
   const [restoreErr, setRestoreErr] = useState('')
 
-  const total = SETUP_STEPS.length
-  const s = SETUP_STEPS[step]
+  // The app lock step is only there when the phone can unlock it and it is not on yet.
+  const [offerLock, setOfferLock] = useState(false)
+  const [lockNote, setLockNote] = useState('')
+  useEffect(() => { call('shell:lock:get').then((r) => setOfferLock(!!r?.available && !r.enabled)).catch(() => {}) }, [])
+  const steps = SETUP_STEPS.filter((k) => k !== 'lock' || offerLock)
+  const total = steps.length
+  const s = steps[step]
   const go = (d) => setStep((v) => Math.max(0, Math.min(total - 1, v + d)))
   useBackHandler(step > 0, () => go(-1)) // Android Back steps back through the wizard
 
   // Restore path from the first step: import a backup instead of manual setup.
   // import:data merges into the base start() just created; on success we skip the
-  // rest of the wizard straight into the (now populated) app. Encrypted backups
-  // route through the password sheet.
+  // questions the backup answers. Encrypted backups route through the password sheet.
+  const restored = async () => {
+    haptic('success')
+    const p = await call('prefs:get').catch(() => null)
+    if (p?.goal) setPrefs((x) => ({ ...x, goal: p.goal }))
+    setStep(steps.indexOf('period') + 1)
+  }
   const doRestore = async () => {
     setRestoreErr('')
     const inShell = typeof window !== 'undefined' && !!window.ReactNativeWebView
@@ -598,17 +610,31 @@ function SetupWizard ({ onDone }) {
     let parsed
     try { parsed = JSON.parse(json) } catch { setRestoreErr('That file could not be read. Choose a valid PearPetal backup.'); return }
     if (parsed && parsed.enc) { setPendingImport(parsed); return }
-    try { await call('import:data', { data: parsed }); haptic('success'); onDone() } catch (e) { setRestoreErr(friendlyImportError(e)) }
+    try { await call('import:data', { data: parsed }); await restored() } catch (e) { setRestoreErr(friendlyImportError(e)) }
   }
   const submitRestore = async (pw) => {
     await call('import:data', { data: pendingImport, password: pw }) // throws 'wrong password' -> sheet shows a friendly error
-    setPendingImport(null); haptic('success'); onDone()
+    setPendingImport(null); await restored()
   }
 
   const savePrefs = async (patch) => { setPrefs((p) => ({ ...p, ...patch })); await call('prefs:set', patch).catch(() => {}) }
   const logPeriod = async () => {
     if (periodStart) { setBusy(true); try { await call('period:log', { start: periodStart, end: null, today: todayIso() }) } catch {} setBusy(false) }
     go(1)
+  }
+  const turnOnLock = async () => {
+    setBusy(true); setLockNote('')
+    const r = await call('shell:lock:set', { enabled: true }).catch(() => null)
+    setBusy(false)
+    if (!r?.enabled) { setLockNote(lockRefused(r)); return }
+    haptic('success'); go(1)
+  }
+  // Read when the step opens: turning on the app lock also turns on Discreet.
+  useEffect(() => { if (s === 'reminders') call('shell:notifications:get').then(setNotif).catch(() => {}) }, [s])
+  const setDiscreet = async () => {
+    const discreet = !notif?.discreet
+    setNotif((n) => ({ ...n, discreet })); haptic('light')
+    await call('shell:notifications:set', { discreet }).catch(() => {})
   }
   const enableReminders = async () => {
     setBusy(true)
@@ -672,10 +698,30 @@ function SetupWizard ({ onDone }) {
         {nextRow(busy ? 'Saving...' : 'Continue', logPeriod, { disabled: busy })}
       </>
     )
+  } else if (s === 'lock') {
+    body = (
+      <>
+        {title('Lock the app?', "PearPetal then asks for Face ID, your fingerprint or your phone's passcode before it opens. Anyone who knows your passcode can still get in. You can change this anytime in Settings.")}
+        {lockNote && <div style={{ color: colors.warn, fontSize: 13, textAlign: 'center' }}>{lockNote}</div>}
+        {nextRow(busy ? '...' : 'Turn on the lock', turnOnLock, { disabled: busy })}
+      </>
+    )
   } else if (s === 'reminders') {
+    const sample = reminderText('fertile-open', prefs.goal, !!notif?.discreet)
     body = (
       <>
         {title('Want reminders?', 'Gentle nudges on your own phone for your period and fertile window. Private to this device, never sent to anyone - fine-tune them anytime in Settings.')}
+        <div style={{ ...card, display: 'flex', flexDirection: 'column', gap: spacing.md }}>
+          <div style={{ color: colors.text.muted, fontSize: 12 }}>Anyone near your phone can read them on the lock screen. This is how one looks:</div>
+          <div data-testid='sample-reminder' style={{ background: colors.surface.input, border: `1px solid ${colors.border}`, borderRadius: radius.lg, padding: spacing.md, display: 'flex', gap: spacing.md, alignItems: 'center' }}>
+            <PetalMark size={26} />
+            <div style={{ minWidth: 0 }}>
+              <div style={{ color: colors.text.primary, fontSize: 14, fontWeight: 600 }}>{sample.title}</div>
+              <div style={{ color: colors.text.secondary, fontSize: 13, lineHeight: 1.4 }}>{sample.body}</div>
+            </div>
+          </div>
+          <NotifRow label='Discreet' desc='Hide cycle details on the lock screen.' on={!!notif?.discreet} onClick={setDiscreet} />
+        </div>
         {notif && notif.permissionDenied && <div style={{ color: colors.text.muted, fontSize: 12, textAlign: 'center' }}>Notifications are off in system settings - turn them on for PearPetal to receive reminders.</div>}
         {nextRow(busy ? '...' : 'Turn on reminders', enableReminders, { disabled: busy })}
       </>
@@ -2256,7 +2302,11 @@ function NotificationsCard () {
   const [n, setN] = useState(null)
   const [open, setOpen] = useState(false)
   const setSeq = useRef(0)
-  useEffect(() => { call('shell:notifications:get').then(setN).catch(() => setN({ enabled: false })) }, [])
+  useEffect(() => {
+    const load = () => call('shell:notifications:get').then(setN).catch(() => setN((n) => n || { enabled: false }))
+    load()
+    return on('notifications:changed', load) // turning on the app lock turns on Discreet
+  }, [])
   if (!n) return null
   const set = async (patch) => {
     const seq = ++setSeq.current
@@ -2402,7 +2452,7 @@ function LinkConfirm () {
     const { id } = ask
     setAsk(null)
     const r = await call('link:answer', { id, yes }).catch(() => null)
-    if (!yes) setInfo({ title: 'Code closed', text: 'Nothing was shared. Someone else may have seen the code, so it no longer works. Your devices in Settings shows a new one.' })
+    if (!yes) setInfo({ title: 'Code closed', text: 'Nothing was shared. Someone else may have seen the code, so it no longer works. You can show a new one under Your devices in Settings.' })
     else if (!r?.ok) setInfo({ title: 'Could not link', text: 'The other device is no longer waiting. Try again.' })
   }
   const digits = (n) => <div data-testid='link-number' style={{ color: colors.text.primary, fontSize: 34, fontWeight: 600, letterSpacing: 2, fontVariantNumeric: 'tabular-nums' }}>{n.slice(0, 3)} {n.slice(3)}</div>
@@ -2410,6 +2460,25 @@ function LinkConfirm () {
   if (number) return <SeederModal title='Almost done' text='Check that your other device shows the same number, then tap Link there.' extra={digits(number)} onClose={() => { setNumber(null); call('link:cancel').catch(() => {}) }} />
   if (info) return <SeederModal {...info} onClose={() => setInfo(null)} closeLabel='OK' />
   return null
+}
+
+// A device was linked to this person's log. Stays until OK, also after the app was
+// closed (src/deviceNotice.js), and shows on every one of their devices.
+function NewDevices ({ onShow }) {
+  const [list, setList] = useState([])
+  useEffect(() => {
+    const load = () => call('device:new').then((l) => setList(l || [])).catch(() => {})
+    load()
+    return on('deviceLinked', load)
+  }, [])
+  if (!list.length) return null
+  const seen = () => { call('device:seen', { pubkeys: list.map((d) => d.pubkey) }).catch(() => {}); setList([]) }
+  const many = list.length > 1
+  return (
+    <SeederModal title={many ? 'New devices linked' : 'New device linked'}
+      text={`${many ? joinNames(list.map((d) => d.name || 'another device')) : list[0].name || 'Another device'} can now read and change your whole log. If ${many ? 'one of them' : 'it'} is not yours, remove it under Your devices.`}
+      confirmLabel='Show my devices' onConfirm={() => { seen(); onShow() }} onClose={seen} closeLabel='OK' />
+  )
 }
 
 function SeederCard () {
@@ -2644,35 +2713,40 @@ function AppearanceCard ({ themePref = 'dark', onTheme }) {
 
 // Settings for a partner (viewer). A viewer has no cycle of their own, so this is
 // scoped to the device-local bits that still apply: their profile (name + photo,
-// shown to the people whose cycle they view) and appearance. Cycle prefs, reminders
-// and backup are owner-only - a viewer has no private base to predict from or export.
-function ViewerSettings ({ themePref, onTheme }) {
+// shown to the people whose cycle they view), appearance, the app lock, the relay and
+// erasing. Cycle prefs, reminders and backup are owner-only - a viewer has no private
+// base to predict from or export.
+function ViewerSettings ({ themePref, onTheme, onErased }) {
   return (
     <div style={{ maxWidth: 460, margin: '0 auto', padding: spacing.xl, paddingTop: screenPadTop, display: 'flex', flexDirection: 'column', gap: spacing.md }}>
       <div style={{ fontSize: 20, fontWeight: 600, textAlign: 'center' }}>Settings</div>
       <ProfileCard />
       <AppearanceCard themePref={themePref} onTheme={onTheme} />
+      <AppLockCard viewer />
+      <ConnectionCard />
+      <EraseEverythingCard viewer onErased={onErased} />
     </div>
   )
 }
 
 // The device-link recovery phrase (SLIP-48 mnemonic). Renders nothing unless the
 // device-link path is active and a phrase exists, so it stays hidden in
-// production until the flag flips. Reveal-on-tap; the phrase never leaves the
-// device unless the user copies it.
+// production until the flag flips. Reveal-on-tap, after the phone's own unlock; the
+// phrase never leaves the device unless the user copies it.
 function RecoveryPhraseCard () {
+  const [available, setAvailable] = useState(false)
   const [phrase, setPhrase] = useState(null)
   const [open, setOpen] = useState(false)
-  const [revealed, setRevealed] = useState(false)
   const [copied, setCopied] = useState(false)
-  useEffect(() => { call('recovery:getPhrase').then((r) => { if (r && r.available) setPhrase(r.phrase) }).catch(() => {}) }, [])
-  if (!phrase) return null
-  const words = phrase.trim().split(/\s+/)
+  useEffect(() => { call('recovery:available').then((r) => setAvailable(!!r?.available)).catch(() => {}) }, [])
+  if (!available) return null
+  const words = phrase ? phrase.trim().split(/\s+/) : []
+  const reveal = async () => { try { setPhrase((await call('recovery:getPhrase')).phrase) } catch {} }
   const copy = async () => { try { await navigator.clipboard.writeText(phrase); setCopied(true); haptic('success'); setTimeout(() => setCopied(false), 1500) } catch {} }
   return (
-    <CollapsibleCard title='Recovery phrase' icon={Key} open={open} onToggle={() => setOpen((o) => !o)}>
-      <div style={{ color: colors.text.muted, fontSize: 12 }}>These {words.length} words are your identity. Write them down and keep them somewhere safe and private - they let you set up a new device. On their own they do <strong style={{ color: colors.text.secondary, fontWeight: 500 }}>not</strong> restore your cycle log; for that keep a backup (Your data).</div>
-      {revealed ? (
+    <CollapsibleCard title='Recovery phrase' icon={Key} open={open} onToggle={() => { setOpen(!open); setPhrase(null) }}>
+      <div style={{ color: colors.text.muted, fontSize: 12 }}>These words are your identity. Write them down and keep them somewhere safe and private - they let you set up a new device. On their own they do <strong style={{ color: colors.text.secondary, fontWeight: 500 }}>not</strong> restore your cycle log; for that keep a backup (Your data).</div>
+      {phrase ? (
         <>
           <div style={{ background: colors.surface.input, border: `1px solid ${colors.border}`, borderRadius: radius.lg, padding: spacing.md, display: 'grid', gridTemplateColumns: '1fr 1fr', gap: spacing.xs, fontFamily: 'ui-monospace, monospace', fontSize: 13, color: colors.text.primary }}>
             {words.map((w, i) => (<div key={i}><span style={{ color: colors.text.muted }}>{i + 1}. </span>{w}</div>))}
@@ -2680,7 +2754,7 @@ function RecoveryPhraseCard () {
           <Btn kind='ghost' onClick={copy}>{copied ? 'Copied' : 'Copy phrase'}</Btn>
         </>
       ) : (
-        <Btn onClick={() => setRevealed(true)}>Reveal phrase</Btn>
+        <Btn onClick={reveal}>Reveal phrase</Btn>
       )}
     </CollapsibleCard>
   )
@@ -2752,8 +2826,9 @@ const stillReads = (label, waitingFor) => (waitingFor?.length
 // Linked devices, as a collapsible settings card (consistent with the other
 // settings sections; keeps the Settings tab active, unlike a separate screen).
 // Shows the roster (rename your own device - it self-attests + syncs), plus the
-// QR/link to add another device.
-function DevicesCard () {
+// QR/link to add another device. The shell asks for the phone's unlock before it gives
+// the code, so each code is shown on a tap and goes away once it stops working.
+function DevicesCard ({ show = false }) {
   const [devices, setDevices] = useState([])
   const [invite, setInvite] = useState('')
   const [open, setOpen] = useState(false)
@@ -2769,9 +2844,20 @@ function DevicesCard () {
     list.sort((a, b) => (b.self ? 1 : 0) - (a.self ? 1 : 0)) // this device always on top
     setDevices(list)
     setUnfinished(await call('device:unfinished').catch(() => null) || [])
-    try { const r = await call('link:invite'); setInvite(r.inviteKey) } catch {}
+    if (!(await call('link:status').catch(() => null))?.codeOpen) setInvite('')
   }, [open])
   useSynced(load)
+  useEffect(() => { if (show) setOpen(true) }, [show])
+  const codeTimer = useRef(null)
+  useEffect(() => () => clearTimeout(codeTimer.current), [])
+  const showCode = async () => {
+    try {
+      const r = await call('link:invite')
+      setInvite(r.inviteKey)
+      clearTimeout(codeTimer.current)
+      if (r.expiresAt) codeTimer.current = setTimeout(() => setInvite(''), r.expiresAt - Date.now())
+    } catch {}
+  }
   // What a removal touches: who shares end and start again for, and whose cycle the
   // removed device can still see.
   const askRemoveDevice = async (d) => {
@@ -2800,7 +2886,7 @@ function DevicesCard () {
     setEditing(false); load()
   }
   return (
-    <CollapsibleCard title='Your devices' icon={DevicesIcon} open={open} onToggle={() => setOpen((o) => !o)}>
+    <CollapsibleCard id='devices-section' title='Your devices' icon={DevicesIcon} open={open} onToggle={() => { setOpen(!open); setInvite('') }}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: spacing.sm }}>
         {devices.map((d) => (
           <div key={d.pubkey} style={{ ...card, padding: spacing.md, display: 'flex', alignItems: 'center', gap: spacing.sm }}>
@@ -2830,13 +2916,22 @@ function DevicesCard () {
         ))}
       </div>
       <div style={{ ...card, display: 'flex', flexDirection: 'column', gap: spacing.md }}>
-        <div style={{ fontSize: 13, color: colors.text.secondary }}>Link another of your devices: scan this QR on it, or paste this link into "Link to my other device".</div>
-        <QrImage text={inviteLink} />
-        <div style={{ background: colors.surface.input, border: `1px solid ${colors.border}`, borderRadius: radius.lg, padding: spacing.md, fontFamily: 'ui-monospace, monospace', fontSize: 12, color: colors.text.secondary, wordBreak: 'break-all', maxHeight: 96, overflow: 'auto' }}>{inviteLink || '...'}</div>
-        <div style={{ display: 'flex', gap: spacing.sm }}>
-          <Btn onClick={copy} style={{ flex: 1 }}>Copy</Btn>
-          <Btn kind='ghost' onClick={share} style={{ flex: 1 }}>Share</Btn>
-        </div>
+        {!invite ? (
+          <>
+            <div style={{ fontSize: 13, color: colors.text.secondary }}>Link another of your devices with a code. It then reads and changes this same log.</div>
+            <Btn onClick={showCode}>Show the code</Btn>
+          </>
+        ) : (
+          <>
+            <div style={{ fontSize: 13, color: colors.text.secondary }}>Scan this QR on your other device, or paste this link into "Link to my other device".</div>
+            <QrImage text={inviteLink} />
+            <div style={{ background: colors.surface.input, border: `1px solid ${colors.border}`, borderRadius: radius.lg, padding: spacing.md, fontFamily: 'ui-monospace, monospace', fontSize: 12, color: colors.text.secondary, wordBreak: 'break-all', maxHeight: 96, overflow: 'auto' }}>{inviteLink}</div>
+            <div style={{ display: 'flex', gap: spacing.sm }}>
+              <Btn onClick={copy} style={{ flex: 1 }}>Copy</Btn>
+              <Btn kind='ghost' onClick={share} style={{ flex: 1 }}>Share</Btn>
+            </div>
+          </>
+        )}
       </div>
       {unfinished.map((d) => (
         <div key={d.pubkey} style={{ ...card, padding: spacing.md, borderLeft: `3px solid ${colors.warn}`, color: colors.text.secondary, fontSize: 13, lineHeight: 1.45 }}>
@@ -2969,10 +3064,15 @@ function PeriodHistory ({ onChanged }) {
   )
 }
 
+// Why the lock was not turned on, for the person.
+const lockRefused = (r) => (r?.reason === 'no-auth'
+  ? 'Set up Face ID, a fingerprint or a passcode on your phone first, then this can be turned on.'
+  : `Not turned on: your phone did not accept the unlock${r?.why ? ` (${r.why})` : ''}. PearPetal only switches the lock on once it has seen you can get back in.`)
+
 // Ask for the phone's own unlock before showing the cycle. Off by default; the
 // SHELL owns it (app/index.tsx), because only the shell can cover the screen
 // before the first frame and before the app-switcher snapshot is taken.
-function AppLockCard () {
+function AppLockCard ({ viewer = false }) {
   const [state, setState] = useState(null) // { enabled, available }
   const [busy, setBusy] = useState(false)
   const [open, setOpen] = useState(false)
@@ -2992,10 +3092,10 @@ function AppLockCard () {
     if (busy) return
     setBusy(true); setNote('')
     try {
-      const r = await call('shell:lock:set', { enabled: !state.enabled })
+      const want = !state.enabled
+      const r = await call('shell:lock:set', { enabled: want })
       setState({ enabled: !!r.enabled, available: r.available !== false })
-      if (r.reason === 'no-auth') setNote('Set up Face ID, a fingerprint or a passcode on your phone first, then this can be turned on.')
-      else if (r.reason === 'refused') setNote(`Not turned on: your phone did not accept the unlock${r.why ? ` (${r.why})` : ''}. PearPetal only switches the lock on once it has seen you can get back in.`)
+      if (r.reason) setNote(want ? lockRefused(r) : 'Still on: turning it off needs your phone\'s unlock.')
       else if (r.enabled) haptic('success')
     } catch (e) { setNote(e.message || 'Could not change the lock.') } finally { setBusy(false) }
   }
@@ -3006,7 +3106,7 @@ function AppLockCard () {
       right={<Toggle on={!!state.enabled} label='Lock the app' onClick={toggle} />}
     >
       <div style={{ color: colors.text.muted, fontSize: 12 }}>
-        Ask for Face ID, your fingerprint or your phone's passcode before showing your cycle. It also hides PearPetal in the app switcher, so a glance at your open apps shows nothing.
+        Ask for Face ID, your fingerprint or your phone's passcode before PearPetal opens.{!viewer && ' Turning this on also makes your reminders discreet.'}
       </div>
       {!state.available && (
         <Explainer title='Your phone has no unlock set up.'>Add Face ID, a fingerprint or a passcode in your phone's settings, then come back and turn this on.</Explainer>
@@ -3034,22 +3134,22 @@ function AppLockCard () {
 // deleted, which reads as though nothing happened. The shell rebuilds the worklet
 // and remounts the WebView a second or two later, which drops the app on
 // onboarding, so this is a hand-over rather than a dead end.
-function ErasedScreen ({ filesGone }) {
+function ErasedScreen ({ filesGone, viewer }) {
   return (
     <div style={{ maxWidth: 460, margin: '0 auto', padding: spacing.xl, paddingTop: screenPadTop, display: 'flex', flexDirection: 'column', gap: spacing.lg, alignItems: 'center', justifyContent: 'center', minHeight: '70vh', textAlign: 'center' }}>
       <Wordmark size={26} />
       <div style={{ fontSize: 20, fontWeight: 600 }}>Everything is erased</div>
       <div style={{ color: colors.text.secondary, fontSize: 14, lineHeight: 1.6 }}>
-        Your cycle, your settings and this phone's identity are gone{filesGone ? ', and the files have been deleted from this phone' : ''}.
+        {viewer ? 'What was shared with you' : 'Your cycle'}, your settings and this phone's identity are gone{filesGone ? ', and the files have been deleted from this phone' : ''}.
       </div>
       <div style={{ color: colors.text.muted, fontSize: 13, lineHeight: 1.6 }}>
-        Starting fresh… Anyone you shared with keeps whatever already reached their phone.
+        Starting fresh…{!viewer && ' Anyone you shared with keeps whatever already reached their phone.'}
       </div>
     </div>
   )
 }
 
-function EraseEverythingCard ({ onBackup, onErased }) {
+function EraseEverythingCard ({ viewer = false, onBackup, onErased }) {
   const [open, setOpen] = useState(false)
   const [confirming, setConfirming] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -3061,16 +3161,18 @@ function EraseEverythingCard ({ onBackup, onErased }) {
       const r = await call('shell:erase', {})
       if (!r?.ok) { setErr(r?.reason || 'Could not erase everything. Nothing has been changed.'); return }
       haptic('success')
-      onErased(r)
+      onErased({ ...r, viewer })
     } catch (e) { setErr(e.message || 'Could not erase everything.') } finally { setBusy(false) }
   }
 
   return (
     <CollapsibleCard title='Erase everything' icon={Trash} open={open} onToggle={() => setOpen((o) => !o)}>
       <div style={{ color: colors.text.muted, fontSize: 12, lineHeight: 1.5 }}>
-        Deletes your whole cycle log, your settings and this phone's identity. There is no account behind PearPetal and nothing is stored anywhere else, so this cannot be undone and we cannot recover it for you.
+        {viewer
+          ? "Deletes what is shared with you, your settings and this phone's identity. To see a partner's cycle again you need a new link from them."
+          : "Deletes your whole cycle log, your settings and this phone's identity. There is no account behind PearPetal and nothing is stored anywhere else, so this cannot be undone and we cannot recover it for you."}
       </div>
-      <Btn kind='ghost' onClick={onBackup}>Save a backup first</Btn>
+      {!viewer && <Btn kind='ghost' onClick={onBackup}>Save a backup first</Btn>}
       <Btn onClick={() => { haptic('light'); setErr(''); setConfirming(true) }} style={{ background: colors.error }}>Erase everything</Btn>
       {err && <div style={{ color: colors.warn, fontSize: 13 }}>{err}</div>}
 
@@ -3080,12 +3182,16 @@ function EraseEverythingCard ({ onBackup, onErased }) {
             <>
               <div style={{ fontSize: 16, fontWeight: 600, textAlign: 'center' }}>Erase everything?</div>
               <div style={{ color: colors.text.secondary, fontSize: 13, textAlign: 'center', lineHeight: 1.6 }}>
-                Every day you have logged, every period, your settings and your name go from this phone. Anyone you linked or shared with keeps whatever already reached their phone, and you will not be able to reach it or change it afterwards.
-                <br /><br />
-                Without a backup file this cannot be undone by anyone, including us.
+                {viewer ? 'Everything shared with you, your settings and your name go from this phone. This cannot be undone. The person who shares with you is not told.' : (
+                  <>
+                    Every day you have logged, every period, your settings and your name go from this phone. Anyone you linked or shared with keeps whatever already reached their phone, and you will not be able to reach it or change it afterwards.
+                    <br /><br />
+                    Without a backup file this cannot be undone by anyone, including us.
+                  </>
+                )}
               </div>
               <Btn onClick={async () => { await erase(); close() }} disabled={busy} style={{ background: colors.error, opacity: busy ? 0.6 : 1 }}>{busy ? 'Erasing…' : 'Yes, erase everything'}</Btn>
-              <Btn kind='ghost' onClick={close}>Keep my data</Btn>
+              <Btn kind='ghost' onClick={close}>{viewer ? 'Keep it' : 'Keep my data'}</Btn>
             </>
           )}
         </BottomSheet>
@@ -3233,7 +3339,7 @@ function CycleSettings ({ onClose, onSaved, onFlower, scrollTo, onScrolled, them
         })
       }
       haptic('success')
-    } catch { setDataMsg({ text: 'Export failed. Please try again.', tone: 'error' }) }
+    } catch (e) { setDataMsg(/not unlocked/.test(e?.message) ? { text: 'Export canceled.', tone: 'muted' } : { text: 'Export failed. Please try again.', tone: 'error' }) }
   }
   // Import succeeded: clear any stale message, surface the success modal, refresh.
   const finishImport = (r) => {
@@ -3332,7 +3438,7 @@ function CycleSettings ({ onClose, onSaved, onFlower, scrollTo, onScrolled, them
 
       <SectionLabel>Your data</SectionLabel>
       {dlEnabled && <OldCopyNotice />}
-      {dlEnabled && <DevicesCard />}
+      {dlEnabled && <DevicesCard show={scrollTo === 'devices'} />}
       {dlEnabled && <RecoveryPhraseCard />}
       {/* With the data: a seeder holds a copy of the log, so it sits where people
           look to see what leaves the phone. */}
@@ -4090,14 +4196,14 @@ export default function App () {
 
   let content
   // Before everything else: there is nothing left to render from.
-  if (erased) content = <ErasedScreen filesGone={erased.filesGone} />
+  if (erased) content = <ErasedScreen filesGone={erased.filesGone} viewer={erased.viewer} />
   else if (mode === null) content = <BootSplash />
   else if (mode === 'error') content = <BootError detail={bootError} onRetry={() => { setMode(null); boot() }} />
   else if (mode === 'onboard') content = <Onboarding onReady={boot} onViewerReady={boot} onStartSetup={() => setMode('setup')} />
   else if (mode === 'setup') content = <SetupWizard onDone={boot} />
   else if (partnerGroup) content = <PartnerView groupId={partnerGroup} onClose={() => setPartnerGroup(null)} onLeft={() => { setPartnerGroup(null); boot() }} />
   else if (mode === 'viewer') {
-    if (screen === 'settings') content = <ViewerSettings themePref={themePref} onTheme={changeTheme} />
+    if (screen === 'settings') content = <ViewerSettings themePref={themePref} onTheme={changeTheme} onErased={setErased} />
     else if (screen === 'about') content = <AboutScreen onClose={() => setScreen('main')} />
     else content = <ViewerHome onOpenPartner={setPartnerGroup} onBecomeOwner={async () => { try { await call('cycle:create'); setScreen('main'); setMode('setup') } catch (e) { setNotice(e?.message || 'Could not start tracking.') } }} />
   }
@@ -4158,6 +4264,7 @@ export default function App () {
      <BackContext.Provider value={backCtx}>
       <div style={showNav ? { paddingBottom: 'calc(64px + var(--pear-safe-bottom))' } : undefined}>{content}</div>
       <LinkConfirm />
+      {mode === 'owner' && !erased && <NewDevices onShow={() => { setPartnerGroup(null); setSettingsAnchor('devices'); setScreen('settings') }} />}
       {showNav && <BottomNav active={navActive} onTab={setScreen} tabs={navTabs} />}
       {/* Not over anything else that is open: it waits. */}
       {newNotes && showNav && screen === 'main' && !periodSheet && !daySheet && !dialInfo && !flowerSheet && <WhatsNewModal sections={newNotes} onClose={() => setNewNotes(null)} />}

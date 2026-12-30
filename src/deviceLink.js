@@ -23,6 +23,7 @@ const { createDeviceLink } = require('@peerloom/device-link/personal')
 const { verifyValue } = require('@peerloom/core/records')
 const { rowApplyDecision } = require('./petalWire')
 const shareRows = require('./shareRows')
+const deviceNotice = require('./deviceNotice')
 
 // PearPetal's own device-pair channel + link scheme (per-app, per the proposal's
 // decision to keep pairing ids app-scoped). The pair URL device-link mints is
@@ -209,10 +210,13 @@ function getDeviceLink (ctx) {
           ctx.emit(event, data)
           // Drive the UI's on-demand refresh when the personal base changes (a
           // replicated remote edit) or the linked-device roster changes.
-          // A failed link also closed the code, so the devices list needs a new one.
-          if (event === 'personalUpdated' || event === 'linkedDevicesChanged' || event === 'pairingFailed') ctx.emit('group:updated', { personal: true })
+          // A finished or failed link also closed the code, so the devices list hides it.
+          if (event === 'personalUpdated' || event === 'linkedDevicesChanged' || event === 'paired' || event === 'pairingFailed') ctx.emit('group:updated', { personal: true })
           if (event === 'personalUpdated') firePersonalUpdated(ctx)
-          if (event === 'linkedDevicesChanged' && dl) keepName(dl, ctx.localDb).catch(() => {})
+          if (event === 'linkedDevicesChanged' && dl) {
+            keepName(dl, ctx.localDb).catch(() => {})
+            deviceNotice.check(dl, ctx).catch(() => {})
+          }
         } catch {}
       },
     })
@@ -225,6 +229,7 @@ function getDeviceLink (ctx) {
     _dl = dl
     republishOnce(dl)
     keepName(dl, ctx.localDb).catch(() => {})
+    deviceNotice.check(dl, ctx).catch(() => {})
     setTimeout(() => firePersonalUpdated(ctx), 0)
     return dl
   })()
@@ -261,6 +266,9 @@ async function keepName (dl, localDb) {
   if (!me.nickname) { if (saved) await dl.setDeviceNickname(saved) } else if (me.nickname !== saved) await localDb.put(NAME_KEY, { name: me.nickname })
 }
 
+// The name a new phone gives itself, put in its row as soon as it has one.
+const noteName = (localDb, name) => localDb.put(NAME_KEY, { name: name.slice(0, 64) })
+
 // Drop the cached instance (tests model a fresh worklet).
 function _resetForTest () { _dlPromise = null; _dl = null }
 
@@ -279,6 +287,7 @@ module.exports = {
   getDeviceLink,
   currentDeviceLink,
   setPhoneName,
+  noteName,
   onPersonalUpdated,
   _setEncryptNewBasesForTest,
   _resetForTest,

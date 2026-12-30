@@ -17,6 +17,7 @@ Part of the [PeerLoom](https://peerloomllc.com) suite of account-free, peer-to-p
 - **Made for your body** - enter conditions (like PCOS, endometriosis or thyroid) or birth control and the predictions adjust
 - **Scoped, consented partner sharing** - give a partner a read-only view of exactly what you choose (cycle phase without fertile days, your fertile window or your full cycle) and end it any time
 - **Gentle reminders** - optional local notifications for your period or fertile days, with a discreet mode that hides the wording on your lock screen
+- **App lock** - Face ID, your fingerprint or your phone's passcode before the app opens. The app switcher never shows your cycle, with or without the lock
 - **Backups you control** - export an optionally password-encrypted backup file to move to a new phone; nothing is ever uploaded
 - **Five flowers** - pick the species that blooms on your dial
 - **No accounts** - your identity is a cryptographic key pair generated on your device; nothing is tied to an email or phone number
@@ -48,7 +49,7 @@ When your devices - or you and a partner - are online at the same time, whether 
 All sync traffic is encrypted in transit, and every entry is cryptographically signed by the device that wrote it - so a partner's device can never forge entries in your log.
 
 ### Pairing
-You link your own device, or accept a partner's invite, via a one-time link or QR code. The link encodes the cryptographic address - there is no server involved. When you link a device, your other device asks first and both show the same number.
+You link your own device, or accept a partner's invite, via a one-time link or QR code. The link encodes the cryptographic address - there is no server involved. When you link a device, your other device asks first and both show the same number. Your phone's own unlock comes before the code, your recovery phrase and a backup. Your other devices tell you when a new one is linked.
 
 ---
 

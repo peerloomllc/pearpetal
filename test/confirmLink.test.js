@@ -41,6 +41,7 @@ const linked = async (p) => (await p.call('cycle:status')).hasBase === true
 test('Cancel on either phone shares nothing, then a new code links with the same number on both', { timeout: 120000 }, async (t) => {
   const [A, B] = await phones(t, ['a', 'b'])
   const first = (await A.call('link:invite')).inviteKey
+  assert.equal((await A.call('link:status')).codeOpen, true)
 
   // Cancel on the new phone. The code still works.
   const one = await scan(A, B, first)
@@ -56,6 +57,7 @@ test('Cancel on either phone shares nothing, then a new code links with the same
   assert.match(two.end.error, /did not link/)
   assert.equal(await linked(B), false)
   assert.ok((await A.call('device:getAll')).length < 2, 'no device was added')
+  assert.equal((await A.call('link:status')).codeOpen, false)
   const second = (await A.call('link:invite')).inviteKey
   assert.notEqual(second, first)
 
@@ -68,7 +70,7 @@ test('Cancel on either phone shares nothing, then a new code links with the same
   await A.call('link:answer', { id: three.q.id, yes: true })
   await waitFor('linked', () => linked(B))
   await waitFor('both listed', async () => (await A.call('device:getAll')).length === 2)
-  assert.deepEqual(await B.call('link:status'), { confirm: null, number: null })
+  assert.deepEqual(await B.call('link:status'), { confirm: null, number: null, codeOpen: false })
 })
 
 test('a code from an older app is refused with what to do', { timeout: 60000 }, async (t) => {
