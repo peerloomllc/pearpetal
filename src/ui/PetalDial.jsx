@@ -155,8 +155,8 @@ export default function PetalDial ({ pred, today, flower = 'rose', onTap, onDayT
             to the svg handler underneath, which already does the right thing. */}
         {known && onDayTap && selDay !== dayOfCycle && (
           <g pointerEvents='none' style={{ animation: 'pearpetal-fade 200ms ease' }}>
-            <rect x={CX - 25} y={CY - 10} width={50} height={20} rx={10} fill={colors.surface.base} opacity={0.88} stroke={colors.accent} strokeWidth={1} />
-            <text x={CX} y={CY + 4} textAnchor='middle' fill={colors.text.primary} fontSize={10.5} fontWeight={600}>Today</text>
+            <rect x={CX - 29} y={CY - 12} width={58} height={24} rx={12} fill={colors.surface.base} opacity={0.88} stroke={colors.accent} strokeWidth={1} />
+            <text x={CX} y={CY + 4} textAnchor='middle' fill={colors.text.primary} fontSize={13} fontWeight={600}>Today</text>
           </g>
         )}
         {known && <circle cx={px} cy={py} r={7} fill={colors.surface.base} stroke={colors.accent} strokeWidth={2.5} />}
@@ -207,7 +207,7 @@ export function PregnancyDial ({ progress = 0, weeks = 0, days = 0, flower = 'ro
           <circle cx={0} cy={0} r={fl.center.r} fill={fl.center.fill} />
           <circle cx={0} cy={-2} r={fl.centerHi.r} fill='rgba(255,255,255,0.25)' />
         </g>
-        <text x={CX} y={CY - 148} textAnchor='middle' fill={colors.text.muted} fontSize={11}>week {weeks}</text>
+        <text x={CX} y={CY - 148} textAnchor='middle' fill={colors.text.muted} fontSize={13}>week {weeks}</text>
       </svg>
     </div>
   )
