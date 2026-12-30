@@ -567,7 +567,7 @@ function BootSplash ({ theme }: { theme: string }) {
     return () => clearTimeout(t)
   }, [])
   const fg = theme === 'light' ? '#5c4650' : '#f6eef0'
-  const muted = theme === 'light' ? '#8a7480' : '#c6b8bd'
+  const muted = theme === 'light' ? '#72656a' : '#c6b8bd'
   return (
     <View style={{ flex: 1, backgroundColor: bgFor(theme), alignItems: 'center', justifyContent: 'center', padding: 32 }}>
       <Text style={{ color: fg, fontSize: 24, fontWeight: '600', letterSpacing: 0.3 }}>PearPetal</Text>
@@ -588,7 +588,7 @@ function BootSplash ({ theme }: { theme: string }) {
 // phone did not say so.
 function LockCover ({ theme, locked, onUnlock, onTouch, busy }: { theme: string, locked: boolean, onUnlock: () => void, onTouch: () => void, busy: boolean }) {
   const fg = theme === 'light' ? '#5c4650' : '#f6eef0'
-  const muted = theme === 'light' ? '#8a7480' : '#c6b8bd'
+  const muted = theme === 'light' ? '#72656a' : '#c6b8bd'
   return (
     <View accessibilityViewIsModal onTouchStart={locked ? undefined : onTouch} style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: bgFor(theme), alignItems: 'center', justifyContent: 'center', padding: 32 }}>
       <Text style={{ color: fg, fontSize: 24, fontWeight: '600', letterSpacing: 0.3 }}>PearPetal</Text>
@@ -598,9 +598,9 @@ function LockCover ({ theme, locked, onUnlock, onTouch, busy }: { theme: string,
           accessibilityRole='button'
           onPress={onUnlock}
           disabled={busy}
-          style={{ marginTop: 28, paddingVertical: 12, paddingHorizontal: 28, borderRadius: 14, backgroundColor: '#f2789f', opacity: busy ? 0.6 : 1 }}
+          style={{ marginTop: 28, paddingVertical: 12, paddingHorizontal: 28, borderRadius: 14, backgroundColor: theme === 'light' ? '#b63d58' : '#f2789f', opacity: busy ? 0.6 : 1 }}
         >
-          <Text style={{ color: '#2a1119', fontSize: 15, fontWeight: '600' }}>{busy ? 'Unlocking…' : 'Unlock'}</Text>
+          <Text style={{ color: theme === 'light' ? '#ffffff' : '#2a1119', fontSize: 15, fontWeight: '600' }}>{busy ? 'Unlocking…' : 'Unlock'}</Text>
         </Pressable>
       )}
     </View>
