@@ -22,6 +22,7 @@ import * as Sharing from 'expo-sharing'
 import * as DocumentPicker from 'expo-document-picker'
 import * as Notifications from 'expo-notifications'
 import AsyncStorage from '@react-native-async-storage/async-storage'
+import { uuid } from 'expo-modules-core'
 import { requestLocalNetworkPermission } from '../modules/local-network'
 import { excludeFromBackup } from '../modules/backup-exclusion'
 import { healthReadAvailable, requestHealthRead, readHealthSamples } from '../modules/health-read'
@@ -31,6 +32,17 @@ import { healthReadAvailable, requestHealthRead, readHealthSamples } from '../mo
 // because the shell has to create it and mark it excluded from iCloud Backup
 // before the worklet puts anything in it.
 const APP_STORE_DIR = 'pearpetal'
+
+// The WebView only ever shows the app's own page (from PearNote). Android reports a
+// message's sender as an origin, with no trailing slash.
+const PAGE_URL = 'https://localhost/'
+const isOwnPage = (url: any) => url === 'about:blank' || /^https:\/\/localhost(\/|$)/.test(String(url))
+// A web link opens in the phone's browser; anything else is dropped.
+const onShouldStartLoad = (req: any) => {
+  if (isOwnPage(req.url)) return true
+  if (req.isTopFrame !== false && /^(https?|mailto):/i.test(req.url)) Linking.openURL(req.url).catch(() => {})
+  return false
+}
 
 // Pre-paint background per theme, so a light-theme user does not flash the dark
 // shell bg before the WebView's JS applies the palette. Must match theme.js
@@ -354,7 +366,10 @@ function buildHtml (jsBundle: string, bg: string, screenshotScene?: number | nul
   // Screenshot capture: inject the scene number so the UI runs from fixtures
   // (see src/ui/screenshot-fixtures.js) instead of the worklet bridge.
   const shot = screenshotScene != null ? `window.__PEARPETAL_SCREENSHOT_SCENE=${JSON.stringify(screenshotScene)};` : ''
-  return `<!DOCTYPE html><html><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" /><style>html,body,#root{height:100%;margin:0;padding:0;background:${bg}}body{-webkit-text-size-adjust:100%;-webkit-tap-highlight-color:transparent;overscroll-behavior:none}</style><script>window.__pearPlatform=${platform};window.__pearDebug=${debug};window.__pearColorScheme=${scheme};${shot}</script></head><body><div id="root"></div><script>${jsBundle}</script></body></html>`
+  // Only these two scripts run, and the page loads nothing from the internet.
+  const nonce = uuid.v4()
+  const csp = `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; base-uri 'none'; form-action 'none'`
+  return `<!DOCTYPE html><html><head><meta charset="utf-8" /><meta http-equiv="Content-Security-Policy" content="${csp}" /><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" /><style>html,body,#root{height:100%;margin:0;padding:0;background:${bg}}body{-webkit-text-size-adjust:100%;-webkit-tap-highlight-color:transparent;overscroll-behavior:none}</style><script nonce="${nonce}">window.__pearPlatform=${platform};window.__pearDebug=${debug};window.__pearColorScheme=${scheme};${shot}</script></head><body><div id="root"></div><script nonce="${nonce}">${jsBundle}</script></body></html>`
 }
 async function loadUiHtml (bg: string, screenshotScene?: number | null) {
   const asset = Asset.fromModule(require('../assets/app-ui.bundle'))
@@ -762,6 +777,7 @@ export default function Shell () {
     webViewRef.current?.injectJavaScript(`window.__pearResponse(${JSON.stringify({ id, error: String(error) })}); true;`)
 
   const onMessage = async (e: any) => {
+    if (!isOwnPage(e.nativeEvent.url)) return
     let msg: any
     try { msg = JSON.parse(e.nativeEvent.data) } catch { return }
     const { id, method, args } = msg
@@ -772,8 +788,8 @@ export default function Shell () {
           return reply(id, { ok: res.action !== Share.dismissedAction })
         }
         case 'shell:openUrl': {
-          if (!args?.url) return replyError(id, 'url required')
-          await Linking.openURL(args.url); return reply(id, { ok: true })
+          if (!/^(https|mailto|lightning):/i.test(String(args?.url))) return replyError(id, 'this link cannot be opened')
+          await Linking.openURL(String(args.url)); return reply(id, { ok: true })
         }
         case 'shell:canOpenURL': {
           // Used by the donation flow to detect a Lightning wallet (open the
@@ -1036,7 +1052,9 @@ export default function Shell () {
       <WebView
         key={webViewGen}
         ref={webViewRef}
-        source={{ html, baseUrl: 'https://localhost/' }}
+        source={{ html, baseUrl: PAGE_URL }}
+        onShouldStartLoadWithRequest={onShouldStartLoad}
+        setSupportMultipleWindows={false}
         onMessage={onMessage}
         onLoad={onLoad}
         // The renderer is gone: either we terminated it on resume (didCrash=false,
@@ -1079,7 +1097,6 @@ export default function Shell () {
         allowsInlineMediaPlayback
         mediaPlaybackRequiresUserAction={false}
         mediaCapturePermissionGrantType='grant'
-        onPermissionRequest={(ev: any) => { try { ev?.grant?.(ev.resources) } catch {} }}
       />
       </View>
       {/* Last in the tree, so it is on top of the WebView. The WebView stays
