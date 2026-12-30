@@ -59,6 +59,24 @@ function driver () {
   return { engine, call }
 }
 
+// Someone joined this share: their own signed member row, as partner:join writes it.
+async function joined (engine, groupId, displayName = 'Sam') {
+  const { signValue } = require('@peerloom/core/records')
+  const sodium = require('sodium-universal')
+  const publicKey = Buffer.alloc(sodium.crypto_sign_PUBLICKEYBYTES); const secretKey = Buffer.alloc(sodium.crypto_sign_SECRETKEYBYTES)
+  sodium.crypto_sign_keypair(publicKey, secretKey)
+  const pubkey = publicKey.toString('hex')
+  await engine.append(groupId, { type: 'put', key: 'member:' + pubkey, value: signValue({ displayName, pubkey, updatedAt: Date.now() }, secretKey) })
+  await engine.bases.get(groupId).update()
+}
+async function sharedRows (engine, groupId) {
+  const base = engine.bases.get(groupId)
+  await base.update()
+  const out = {}
+  for await (const { key, value } of base.view.createReadStream()) out[key.toString()] = value
+  return out
+}
+
 test('donation reminder: fresh is not due, dismiss marks it shown', async () => {
   const { engine, call } = driver()
   await call('init', {})
@@ -342,9 +360,11 @@ test('share:revoke soft-closes: meta tombstoned, base kept, no more projection; 
   // enough history that a projection exists to (not) push
   for (const back of [56, 28]) { const start = addDays(todayIso(), -back); await call('period:log', { start, end: addDays(start, 4) }) }
   const { groupId } = await call('share:create', { scope: 'fertility' })
+  await joined(engine, groupId)
 
   const r = await call('share:revoke', { groupId })
   assert.equal(r.revoked, true)
+  assert.equal(r.removed, false)
   // share:list still shows it, now flagged revoked with a timestamp.
   const listed = (await call('share:list', {})).find((s) => s.groupId === groupId)
   assert.ok(listed, 'revoked share still listed (base kept alive)')
@@ -390,6 +410,7 @@ test('the notes switch is refused on anything but a full share, at create and af
   assert.equal((await call('share:list', {})).find((x) => x.groupId === full.groupId).notes, true)
 
   // A share that has ended does not quietly start sending notes again.
+  await joined(engine, full.groupId)
   await call('share:revoke', { groupId: full.groupId })
   await assert.rejects(() => call('share:setNotes', { groupId: full.groupId, notes: true }), /has ended/)
   await engine.close()
@@ -682,6 +703,7 @@ test('share:revoke tombstone is not overwritten by profile:set or day:set', asyn
   await call('init', {})
   await call('cycle:create', {})
   const { groupId } = await call('share:create', { scope: 'phase' })
+  await joined(engine, groupId)
   await call('share:revoke', { groupId })
   await call('profile:set', { displayName: 'Updated Name' })
   await call('day:set', { date: todayIso(), flow: 'medium' })
@@ -730,5 +752,161 @@ test('a late period is sent as the plain day count and date, without fertile dat
   assert.equal(predict.fertileStart, null)
   assert.equal(predict.fertileEnd, null)
   assert.equal(predict.ovulationEst, null)
+  await engine.close()
+})
+
+// --- what a share sends, and how it ends --------------------------------------
+
+const live = (rows) => Object.entries(rows).filter(([k, v]) => k.startsWith('summary:') && !v.blank).map(([, v]) => v.date).sort()
+// Two periods of 28 days apart, the last one started `back` days ago.
+async function history (call, back) {
+  for (const b of [back + 28, back]) { const start = addDays(todayIso(), -b); await call('period:log', { start, end: addDays(start, 4) }) }
+}
+
+test('a phase share never names the fertile phase; the wider ones do', async () => {
+  const { engine, call } = driver()
+  await call('init', {})
+  await call('cycle:create', {})
+  for (const [back, name] of [[11, 'follicular'], [13, 'follicular'], [15, 'luteal']]) {
+    await history(call, back)
+    const phase = await call('share:create', { scope: 'phase' })
+    const fertility = await call('share:create', { scope: 'fertility' })
+    assert.equal((await sharedRows(engine, fertility.groupId))['phase:current'].phase, 'fertile', 'day ' + (back + 1))
+    const rows = await sharedRows(engine, phase.groupId)
+    assert.equal(rows['phase:current'].phase, name, 'day ' + (back + 1))
+    assert.equal(rows['predict:current'].fertileStart ?? null, null)
+    assert.equal(rows['phase:current'].tz, -new Date().getTimezoneOffset())
+    for (const p of await call('period:getAll', {})) await call('period:delete', { start: p.start })
+    for (const d of await call('day:getAll', {})) await call('day:delete', { date: d.date })
+  }
+  await engine.close()
+})
+
+test('on birth control no fertile days are sent, and they come back when it is off', async () => {
+  const { engine, call } = driver()
+  await call('init', {})
+  await call('cycle:create', {})
+  await history(call, 13)
+  const { groupId } = await call('share:create', { scope: 'full' })
+  assert.ok((await sharedRows(engine, groupId))['predict:current'].fertileStart)
+  await call('prefs:set', { birthControl: true })
+  let rows = await sharedRows(engine, groupId)
+  assert.equal(rows['phase:current'].phase, 'follicular')
+  for (const f of ['fertileStart', 'fertileEnd', 'ovulationEst']) assert.equal(rows['predict:current'][f], null)
+  assert.ok(rows['predict:current'].nextPeriodStart)
+  await call('prefs:set', { birthControl: false })
+  rows = await sharedRows(engine, groupId)
+  assert.equal(rows['phase:current'].phase, 'fertile')
+  assert.ok(rows['predict:current'].fertileStart)
+  await engine.close()
+})
+
+test('pregnancy mode sends "Paused" and nothing else, and leaving it sends the cycle again', async () => {
+  const { engine, call } = driver()
+  await call('init', {})
+  await call('cycle:create', {})
+  await history(call, 13)
+  await call('day:set', { date: todayIso(), symptoms: ['cramps'], notes: 'Hi' })
+  const { groupId } = await call('share:create', { scope: 'full', notes: true })
+  assert.ok(live(await sharedRows(engine, groupId)).length)
+  await call('prefs:set', { goal: 'pregnant', pregnancy: { lmp: addDays(todayIso(), -40) } })
+  let rows = await sharedRows(engine, groupId)
+  assert.equal(rows['phase:current'].phase, 'Paused')
+  assert.equal(rows['phase:current'].dayOfCycle, null)
+  assert.equal(rows['predict:current'].nextPeriodStart, null)
+  assert.deepEqual(live(rows), [])
+  assert.doesNotMatch(JSON.stringify(rows), /pregnan|"note":/i)
+  assert.equal((await call('share:list', {}))[0].paused, true)
+  await call('day:set', { date: todayIso(), notes: 'Still not sent' }) // an edit does not wake it
+  assert.deepEqual(live(await sharedRows(engine, groupId)), [])
+  // Nor does a backup from before it.
+  await call('import:data', { data: { app: 'pearpetal', version: 1, days: [], periods: [], prefs: { goal: 'track', avgCycleLength: 30 } } })
+  assert.equal((await call('prefs:get', {})).avgCycleLength, 30)
+  assert.equal((await sharedRows(engine, groupId))['phase:current'].phase, 'Paused')
+  await call('prefs:set', { avgCycleLength: 28 })
+  await call('prefs:set', { goal: 'track', pregnancy: null })
+  rows = await sharedRows(engine, groupId)
+  assert.equal(rows['phase:current'].phase, 'fertile')
+  assert.ok(live(rows).includes(todayIso()))
+  await engine.close()
+})
+
+test('days older than three weeks leave a full share', async () => {
+  const { signValue } = require('@peerloom/core/records')
+  const { engine, call } = driver()
+  await call('init', {})
+  await call('cycle:create', {})
+  const { groupId } = await call('share:create', { scope: 'full' })
+  // Sent when it was recent.
+  const old = addDays(todayIso(), -30); const edge = addDays(todayIso(), -21)
+  await call('day:set', { date: edge, symptoms: ['cramps'] })
+  const value = signValue({ date: old, flow: true, symptomTags: ['cramps'], note: 'Old', pubkey: engine.identity.publicKey.toString('hex'), updatedAt: Date.now() - 30 * 86400000 }, engine.identity.secretKey)
+  await engine.append(groupId, { type: 'put', key: 'summary:' + old.replace(/-/g, ''), value })
+  assert.deepEqual(live(await sharedRows(engine, groupId)), [old, edge])
+  await call('day:set', { date: todayIso(), symptoms: ['fatigue'] })
+  const rows = await sharedRows(engine, groupId)
+  assert.deepEqual(live(rows), [edge, todayIso()])
+  assert.equal(rows['summary:' + old.replace(/-/g, '')].note, undefined)
+  await engine.close()
+})
+
+test('ending a share nobody joined removes it at once', async () => {
+  const { engine, call } = driver()
+  await call('init', {})
+  await call('cycle:create', {})
+  const { groupId } = await call('share:create', { scope: 'full' })
+  const r = await call('share:revoke', { groupId })
+  assert.equal(r.removed, true)
+  assert.deepEqual(await call('share:list', {}), [])
+  assert.equal(engine.bases.get(groupId), undefined)
+  await engine.close()
+})
+
+test('an ended share holds nothing but the ending, takes nobody in, and goes after 30 days', async () => {
+  const { mintAddWriter } = require('../src/admission')
+  const { engine, call } = driver()
+  await call('init', {})
+  await call('cycle:create', {})
+  await history(call, 13)
+  await call('day:set', { date: todayIso(), symptoms: ['cramps'], notes: 'Hi' })
+  const { groupId } = await call('share:create', { scope: 'full', notes: true })
+  await joined(engine, groupId)
+  const mint = () => mintAddWriter('ab'.repeat(32), { base: engine.bases.get(groupId), groupId, identity: engine.identity })
+  assert.ok(await mint())
+  await call('share:revoke', { groupId })
+  const rows = await sharedRows(engine, groupId)
+  assert.equal(rows['share:meta'].revoked, true)
+  assert.equal(rows['phase:current'].phase, 'No longer shared')
+  assert.equal(rows['phase:current'].dayOfCycle, null)
+  assert.equal(rows['predict:current'].nextPeriodStart, null)
+  assert.equal(rows['predict:current'].fertileStart ?? null, null)
+  assert.deepEqual(live(rows), [])
+  assert.equal(await mint(), null)
+  assert.equal((await call('share:list', {})).length, 1, 'waits for the partner')
+
+  const key = 'groups:joined:' + groupId
+  const rec = (await engine.localDb.get(key)).value
+  await engine.localDb.put(key, { ...rec, revokedAt: Date.now() - 31 * 86400000 })
+  for (let i = 0; i < 100 && (await call('share:list', {})).length; i++) await new Promise((resolve) => setTimeout(resolve, 100))
+  assert.deepEqual(await call('share:list', {}), [])
+  await engine.close()
+})
+
+test('a share can be made again without the notes, and says who needs the new link', async () => {
+  const { engine, call } = driver()
+  await call('init', {})
+  await call('cycle:create', {})
+  await call('day:set', { date: todayIso(), notes: 'Private after all' })
+  const old = await call('share:create', { scope: 'full', notes: true })
+  await joined(engine, old.groupId, 'Sam')
+  const made = await call('share:remake', { groupId: old.groupId, notes: false })
+  assert.notEqual(made.inviteKey, old.inviteKey)
+  const list = await call('share:list', {})
+  const now = list.find((s) => s.groupId === made.groupId)
+  assert.equal(now.notes, false)
+  assert.equal(now.scope, 'full')
+  assert.deepEqual(now.replaces, { names: ['Sam'], makerGone: false })
+  assert.equal(list.find((s) => s.groupId === old.groupId).revoked, true)
+  assert.doesNotMatch(JSON.stringify(await sharedRows(engine, made.groupId)), /Private after all/)
   await engine.close()
 })

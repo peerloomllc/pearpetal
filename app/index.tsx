@@ -89,6 +89,7 @@ const IPC_TIMEOUT_SLOW_MS = 180_000
 const SLOW_METHODS = new Set([
   'init', 'cycle:create', 'link:invite', 'link:join', 'partner:join', 'share:create',
   'export:data', 'import:data', 'health:importFile', 'health:import', 'recovery:getPhrase',
+  'device:remove', 'share:remake',
 ])
 function callRaw (method: string, args: any = {}): Promise<any> {
   if (!_worklet?.IPC) return Promise.resolve({ id: 0, error: 'engine not running' })

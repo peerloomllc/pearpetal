@@ -26,8 +26,9 @@ const shareSync = require('./shareSync')
 const { SHARE_OUT, SHARE_IN } = require('./shareRows')
 const ps = require('./privateStore')
 const relay = require('./relay')
-const { freshPartnerPhase, isoOfMs } = require('./partnerFresh')
+const { freshPartnerPhase, isoOfMs, ownerDate } = require('./partnerFresh')
 const seeders = require('./seeders')
+const shareInvites = require('./shareInvites')
 const APP_LABEL = 'PearPetal' // sent at seeder pairing only when the person chooses (seeder:pair)
 
 // Consent scopes (see DECISIONS.md 2026-07-06). Each governs which projection
@@ -613,11 +614,35 @@ function profileMetaFields (prof) {
   if (prof?.avatarBlob && prof?.avatarHash) { f.avatarBlob = prof.avatarBlob; f.avatarHash = prof.avatarHash; f.avatarType = prof.avatarType || 'image/png' }
   return f
 }
+// Changes to one share, one at a time: share:meta is read, changed and written
+// back, and an update must not land behind the row that ends the share.
+const shareTurns = new Map()
+function inTurn (groupId, fn) {
+  const turn = (shareTurns.get(groupId) || Promise.resolve()).then(fn)
+  const settled = turn.catch(() => {}).then(() => { if (shareTurns.get(groupId) === settled) shareTurns.delete(groupId) })
+  shareTurns.set(groupId, settled)
+  return turn
+}
+
+// Write share:meta as fn(current) returns it; null leaves it alone.
+function changeMeta (ctx, groupId, fn) {
+  return inTurn(groupId, async () => {
+    const existing = await readRow(viewFor(ctx, groupId), 'share:meta')
+    if (!existing) return
+    const { pubkey, updatedAt, sig, ...cur } = existing
+    const next = fn(cur)
+    if (next) await putRow(ctx, groupId, 'share:meta', next)
+  })
+}
+
 // Owner-write the share:meta claim (ownership + scope + identity) for ONE shared
 // base. Owner-only is enforced by the apply rule (petalWire rowSharedDecision),
 // so the added identity fields inherit that gate. createdAt is preserved across
 // updates so the row keeps its original timestamp.
-async function writeShareMeta (ctx, groupId, scope, prof, notes) {
+function writeShareMeta (ctx, groupId, scope, prof, notes, invites) {
+  return inTurn(groupId, () => writeShareMetaNow(ctx, groupId, scope, prof, notes, invites))
+}
+async function writeShareMetaNow (ctx, groupId, scope, prof, notes, invites = null) {
   const rec = (await ctx.localDb.get('groups:joined:' + groupId).catch(() => null))?.value
   if (rec?.revoked) return
   let existing = null
@@ -633,6 +658,8 @@ async function writeShareMeta (ctx, groupId, scope, prof, notes) {
     // only when the owner turned the seeder on for it. Same rule as notes: absent
     // is off, and an older app keeps the field as it is and ignores it.
     ...(seederKeys.length ? { seeders: seederKeys } : {}),
+    // The share's links (src/shareInvites.js). Absent on a share with an old link.
+    ...(invites || existing?.invites ? { invites: invites || existing.invites } : {}),
     createdAt: existing?.createdAt || Date.now(),
     ...profileMetaFields(prof),
   })
@@ -705,14 +732,183 @@ async function refreshShareMeta (ctx) {
 // signed like every other share:meta write, so it inherits the owner-write-only
 // apply gate; uses a distinct `revoked` field (NOT `deleted`, which would trip the
 // apply resurrection guard). See proposals/2026-07-09-sharing-ended.md.
-async function revokeShareMeta (ctx, groupId) {
-  const existing = await readRow(viewFor(ctx, groupId), 'share:meta')
-  if (!existing) return false
-  // Drop the prior signing fields so signRow re-stamps pubkey/updatedAt + a fresh
-  // sig (fresh updatedAt makes LWW keep this over the last projection-era meta).
-  const { pubkey, updatedAt, sig, ...keep } = existing
-  await putRow(ctx, groupId, 'share:meta', { ...keep, revoked: true, revokedAt: Date.now() })
-  return true
+//
+// The projection rows are emptied first, so whoever opens the share from now on
+// finds only that it ended. An older partner app shows the phase text as it is.
+function revokeShareMeta (ctx, groupId) {
+  return inTurn(groupId, async () => {
+    const base = viewFor(ctx, groupId)
+    const existing = await readRow(base, 'share:meta')
+    if (!existing) return false
+    await emptyRows(base, { phase: 'No longer shared', dayOfCycle: null }, (key, value) => putIfChanged(ctx, groupId, key, value))
+    if (existing.revoked) return true
+    // Drop the prior signing fields so signRow re-stamps pubkey/updatedAt + a fresh
+    // sig (fresh updatedAt makes LWW keep this over the last projection-era meta).
+    const { pubkey, updatedAt, sig, ...keep } = existing
+    await putRow(ctx, groupId, 'share:meta', { ...keep, revoked: true, revokedAt: Date.now() })
+    return true
+  })
+}
+
+// Take everything off a share except the phase row given.
+async function emptyRows (base, phaseRow, put) {
+  await put(phaseKey(), phaseRow)
+  if (await base.view.get(predictKey())) await put(predictKey(), { nextPeriodStart: null })
+  const dates = []
+  for await (const { value } of base.view.createReadStream(SUMMARY_RANGE)) if (value && value.date && !value.blank) dates.push(value.date)
+  for (const date of dates) await put(summaryKey(date.replace(/-/g, '')), { date, blank: true })
+}
+
+async function putIfChanged (ctx, groupId, key, value) {
+  const existing = (await viewFor(ctx, groupId).view.get(key).catch(() => null))?.value
+  if (!sameContent(existing, value)) await putRow(ctx, groupId, key, value)
+}
+
+// An ended share stays online only for the partner to see that it ended. It is
+// removed once their phone has all of it, at once when nobody ever joined, and
+// after 30 days in any case.
+const ENDED_KEEP_MS = 30 * 86400000
+const ENDED_CHECK_MS = 5000
+
+// The connection keys of this person's own devices, kept from when they were last
+// connected, so one that was removed since is not taken for the partner.
+const OWN_PEERS_KEY = 'shares:ownPeers'
+async function ownPeers (ctx) {
+  const known = (await ctx.localDb.get(OWN_PEERS_KEY).catch(() => null))?.value || []
+  const all = new Set([...known, ...ownRemoteKeys()])
+  if (all.size > known.length) await ctx.localDb.put(OWN_PEERS_KEY, [...all])
+  return all
+}
+
+// The phones that used a share while it ran: { connection key: has the ending }.
+// A phone that only connects after the ending does not count as the partner.
+const VIEWERS = 'shares:viewers:'
+async function viewersOf (ctx, groupId) { return (await ctx.localDb.get(VIEWERS + groupId).catch(() => null))?.value || {} }
+async function noteViewers (ctx, m) {
+  const base = ctx.bases.get(m.groupId)
+  if (!base || m.linked || m.revoked) return
+  const keys = remoteKeys(base)
+  if (!keys || !keys.size) return
+  const skip = new Set([...await ownPeers(ctx), ...await seeders.ownSeeders(ctx.localDb).catch(() => [])])
+  const known = await viewersOf(ctx, m.groupId)
+  const fresh = [...keys].filter((k) => !skip.has(k) && !(k in known))
+  if (fresh.length) await ctx.localDb.put(VIEWERS + m.groupId, { ...known, ...Object.fromEntries(fresh.map((k) => [k, false])) })
+}
+
+// Has nobody opened this share, as far as this phone knows? Someone let in shows as
+// a member row or a used link, but the row can lag behind, so the phones seen on it
+// and the number of writers count too. Our own other devices are writers without a row.
+async function nobodyJoined (ctx, groupId, base) {
+  const self = pubkeyHex(ctx)
+  if (shareInvites.invitesOf((await base.view.get('share:meta'))?.value).some((i) => i.used)) return false
+  for await (const { value } of base.view.createReadStream(MEMBER_RANGE)) if (value && value.pubkey !== self) return false
+  if (Object.keys(await viewersOf(ctx, groupId)).length) return false
+  const own = isDeviceLinkEnabled() ? (await ps.listDevices(ctx).catch(() => [])).length : 1
+  return base.system.members <= Math.max(1, own)
+}
+
+// Has every phone that used this share fetched this device's part of it? They keep
+// only the newest blocks (core's retention), so the last 512 count. When none was
+// noted (a share from before this version), one phone that is not ours will do.
+async function partnerHasAll (ctx, groupId, base) {
+  const core = base.local
+  const from = Math.max(0, core.length - 512)
+  const has = new Set()
+  for (const p of core.peers) {
+    if (!p.remotePublicKey) continue
+    const have = p.remoteContiguousLength
+    let i = from
+    while (i < core.length && (i < have || p.remoteBitfield.get(i))) i++
+    if (i === core.length) has.add(b4a.toString(p.remotePublicKey, 'hex'))
+  }
+  const known = await viewersOf(ctx, groupId)
+  if (!Object.keys(known).length) {
+    const skip = new Set([...await ownPeers(ctx), ...await seeders.ownSeeders(ctx.localDb).catch(() => [])])
+    return [...has].some((k) => !skip.has(k))
+  }
+  const next = Object.fromEntries(Object.entries(known).map(([k, done]) => [k, done || has.has(k)]))
+  if (!sameContent(known, next)) await ctx.localDb.put(VIEWERS + groupId, next)
+  return Object.values(next).every(Boolean)
+}
+
+// Returns how many ended shares made here still wait for the partner's phone. For
+// one made on another device the row that device writes does the removing.
+async function closeEnded (ctx) {
+  let waiting = 0
+  for (const m of await membershipsByKind(ctx, 'shared-out')) {
+    if (!m.revoked) continue
+    const base = ctx.bases.get(m.groupId)
+    let done = Date.now() - (m.revokedAt || 0) > ENDED_KEEP_MS
+    if (!done && !m.linked && !m.revokePending && base) {
+      try {
+        await revokeShareMeta(ctx, m.groupId) // also empties a share an older version ended
+        done = await nobodyJoined(ctx, m.groupId, base) || await partnerHasAll(ctx, m.groupId, base)
+      } catch {}
+    }
+    if (!done) { if (!m.linked) waiting++; continue }
+    await methods['share:remove']({ groupId: m.groupId }, ctx)
+    try { ctx.emit('group:updated', { groupId: m.groupId, share: 'closed' }) } catch {}
+  }
+  return waiting
+}
+
+// Removing a linked device, kept in localDb until it is done:
+//   removal:{writerKey} -> { pubkey, label, moved, appPubkey, why, shares: [groupId] }
+// First the log moves to a fresh base for the devices that stay, then each running
+// partner share is ended and made again.
+const REMOVAL = 'removal:'
+async function removals (ctx) {
+  const out = []
+  for await (const { value } of ctx.localDb.createReadStream({ gt: REMOVAL, lt: REMOVAL + '~' })) if (value) out.push(value)
+  return out
+}
+
+const REMOVAL_AGAIN_MS = 10000 // trying writes rows, and rows arriving start a try
+const removalTried = new Map() // writerKey -> when the last try ended
+let _finishing = null
+function finishRemovals (ctx) {
+  if (!_finishing) _finishing = finishRemovalsNow(ctx).finally(() => { _finishing = null })
+  return _finishing
+}
+async function finishRemovalsNow (ctx) {
+  const renewed = []
+  for (let r of await removals(ctx)) {
+    const save = (patch) => { r = { ...r, ...patch }; return ctx.localDb.put(REMOVAL + r.pubkey, r) }
+    if (!r.moved) {
+      // Asking again before the others are ready would only add rows.
+      if (r.why === 'devices-not-ready' && (await ps.devicesNotReady(ctx)).length) continue
+      if (Date.now() - (removalTried.get(r.pubkey) || 0) < REMOVAL_AGAIN_MS) continue
+      const res = await ps.removeDevice(ctx, r.pubkey).finally(() => removalTried.set(r.pubkey, Date.now()))
+      const live = (await membershipsByKind(ctx, 'shared-out')).filter((m) => !m.revoked).map((m) => m.groupId)
+      await save({ moved: res.moved, why: res.why, appPubkey: res.appPubkey || r.appPubkey || null, shares: res.moved ? live : [] })
+      if (!res.moved) continue
+    }
+    for (const groupId of [...r.shares]) {
+      const m = (await membershipsByKind(ctx, 'shared-out')).find((x) => x.groupId === groupId)
+      // An older app's row has no appPubkey; then it is known only when no other device is left.
+      const makerGone = !!m?.linked && (r.appPubkey ? m.createdBy === r.appPubkey : (await ps.listDevices(ctx)).every((d) => d.self))
+      if (m && !m.revoked) renewed.push(await methods['share:remake']({ groupId, makerGone }, ctx))
+      await save({ shares: r.shares.filter((g) => g !== groupId) })
+    }
+    await ctx.localDb.del(REMOVAL + r.pubkey)
+  }
+  return renewed
+}
+
+// Look again while a share is ending: often at first, then every 20 seconds.
+const endedWatch = new WeakSet() // engines being watched
+function watchEnded (ctx) {
+  if (!ctx.store || endedWatch.has(ctx.engine)) return
+  endedWatch.add(ctx.engine)
+  let n = 0
+  const again = async () => {
+    let waiting = 0
+    try { waiting = await closeEnded(ctx) } catch {}
+    if (!waiting) { endedWatch.delete(ctx.engine); return }
+    const t = setTimeout(again, n++ < 12 ? ENDED_CHECK_MS : 20000)
+    if (t.unref) t.unref()
+  }
+  again()
 }
 
 // A JOINER (viewer) self-publishes their display name into a shared-IN base's
@@ -766,8 +962,12 @@ async function computeProjection (ctx) {
   const dayRows = (await privRows(ctx, DAY_RANGE)).filter((v) => v && !v.deleted)
   const periodRows = (await privRows(ctx, PERIOD_RANGE)).filter((v) => v && !v.deleted)
   const prefs = await getPrefs(ctx)
-  return { proj: projectionFromRows(dayRows, periodRows, { prefs }), dayRows }
+  return { proj: projectionFromRows(dayRows, periodRows, { prefs }), dayRows, paused: sharingPaused(prefs) }
 }
+
+// Pregnancy mode replaces the cycle predictions, so there is nothing true to send.
+// The partner sees "Paused", never why.
+function sharingPaused (prefs) { return prefs?.goal === 'pregnant' }
 
 // Write the scope-appropriate projection into ONE shared-out base. Scope gates
 // what is written (and therefore what the partner can ever replicate):
@@ -788,7 +988,10 @@ function sameContent (existing, val) {
   return b.every((k) => JSON.stringify(existing[k]) === JSON.stringify(val[k]))
 }
 
-async function writeProjection (ctx, groupId, scope, proj, dayRows, shareNotes) {
+function writeProjection (ctx, groupId, scope, data, shareNotes) {
+  return inTurn(groupId, () => writeProjectionNow(ctx, groupId, scope, data, shareNotes))
+}
+async function writeProjectionNow (ctx, groupId, scope, { proj, dayRows, paused }, shareNotes) {
   // Re-sending is now triggered by every personal base change, so write only
   // what differs from what the base already holds (proposals/2026-12-04-
   // partner-shares-follow-your-devices.md, Part 1 item 6). Linearize first so
@@ -811,21 +1014,28 @@ async function writeProjection (ctx, groupId, scope, proj, dayRows, shareNotes) 
     await putRowSigned(c, g, key, value)
   }
   try {
-    await writeProjectionRows(ctx, groupId, scope, proj, dayRows, shareNotes, putRow)
+    if (paused) await emptyRows(base, { phase: 'Paused', dayOfCycle: null, paused: true }, (key, value) => putRow(ctx, groupId, key, value))
+    else await writeProjectionRows(ctx, groupId, scope, proj, dayRows, shareNotes, putRow)
   } finally {
     if (skipped) { try { require('./trace').mark('share:skip-same', { gid: groupId.slice(0, 8), n: skipped }) } catch {} }
   }
 }
 
 async function writeProjectionRows (ctx, groupId, scope, proj, dayRows, shareNotes, putRow) {
-  await putRow(ctx, groupId, phaseKey(), { phase: proj.phase, dayOfCycle: proj.dayOfCycle })
+  // Fertile days are not part of a phase share, and on birth control they are
+  // hidden on the owner's own screen too. The phase then goes from follicular to luteal.
+  const noFertile = scope === 'phase' || proj.birthControl
+  const phase = noFertile && proj.phase === 'fertile' ? (diffDays(todayIso(), proj.ovulationEst) >= 0 ? 'follicular' : 'luteal') : proj.phase
+  // `tz` (minutes ahead of UTC) lets the partner count days by the owner's clock.
+  await putRow(ctx, groupId, phaseKey(), { phase, dayOfCycle: proj.dayOfCycle, tz: -new Date().getTimezoneOffset() })
   if (proj.known) {
     const predict = { nextPeriodStart: proj.nextPeriodStart }
     if (scope !== 'phase') {
       // Hidden on her own screen while a period is late, so not sent either.
-      predict.fertileStart = proj.late ? null : proj.fertileStart
-      predict.fertileEnd = proj.late ? null : proj.fertileEnd
-      predict.ovulationEst = proj.late ? null : proj.ovulationEst
+      const hide = noFertile || proj.late
+      predict.fertileStart = hide ? null : proj.fertileStart
+      predict.fertileEnd = hide ? null : proj.fertileEnd
+      predict.ovulationEst = hide ? null : proj.ovulationEst
     }
     await putRow(ctx, groupId, predictKey(), predict)
   }
@@ -851,23 +1061,22 @@ async function writeProjectionRows (ctx, groupId, scope, proj, dayRows, shareNot
     // to a tombstoned shared key and that date can be logged again tomorrow.
     // `blank` is filtered out by partner:view; an older partner build shows the
     // day with nothing on it, which is still better than showing what was removed.
-    for (const stale of await staleSummaryDates(ctx, groupId, live, cutoff)) {
+    // A day that has left the window goes the same way.
+    for (const stale of await staleSummaryDates(ctx, groupId, live)) {
       await putRow(ctx, groupId, summaryKey(stale.replace(/-/g, '')), { date: stale, blank: true })
     }
   }
 }
 
 // Dates that have a summary row on this shared base but no longer have a live day
-// row (deleted, or its whole content cleared away), and are still inside the
-// window. Rows already blank are skipped, so a person who logs rarely does not
-// re-append the same blanks on every save.
-async function staleSummaryDates (ctx, groupId, live, cutoff) {
+// row inside the window (deleted, cleared or too old). Rows already blank are
+// skipped, so a person who logs rarely does not re-append the same blanks on every save.
+async function staleSummaryDates (ctx, groupId, live) {
   const out = []
   try {
     for await (const { value } of viewFor(ctx, groupId).view.createReadStream(SUMMARY_RANGE)) {
       const d = value && value.date
       if (!d || value.blank) continue
-      if (diffDays(cutoff, d) < 0) continue
       if (!live.has(d)) out.push(d)
     }
   } catch {}
@@ -888,7 +1097,8 @@ async function refreshShares (ctx) {
   for (const m of shares) {
     const base = ctx.bases.get(m.groupId)
     if (!base || !base.writable) continue
-    try { await writeProjection(ctx, m.groupId, m.scope || 'phase', projData.proj, projData.dayRows, !!m.notes); wrote++ } catch {}
+    try { await writeProjection(ctx, m.groupId, m.scope || 'phase', projData, !!m.notes); wrote++ } catch {}
+    await noteViewers(ctx, m).catch(() => {})
   }
   if (wrote > 0) { try { await ctx.localDb.put(SHARES_DAY_KEY, todayIso()) } catch {} }
 }
@@ -916,6 +1126,50 @@ async function dayRefresh (ctx) {
   return true
 }
 
+// Follow a partner's share this phone just joined.
+async function followShare (ctx, groupId, prev) {
+  await tagKind(ctx, groupId, 'shared-in')
+  let rec = (await ctx.localDb.get('groups:joined:' + groupId))?.value
+  if (rec && prev) {
+    const merged = { ...rec }
+    if (prev.linked) merged.linked = true
+    if (prev.rejoined) merged.rejoined = true
+    if (prev.joinedBy) merged.joinedBy = prev.joinedBy
+    if (prev.joinedAt) merged.joinedAt = prev.joinedAt
+    await ctx.localDb.put('groups:joined:' + groupId, merged)
+    rec = merged
+  }
+  // Tell this person's other devices. Leaving is for good on every device, so
+  // joining again after leaving keeps the share on this device only.
+  if (rec && rec.linked) {
+    // Already open here from another device's row; nothing to write.
+  } else if (rec && (await shareSync.getRow(ctx, SHARE_IN, groupId))?.left) {
+    await ctx.localDb.put('groups:joined:' + groupId, { ...rec, rejoined: true })
+  } else if (rec) {
+    await shareSync.writeRow(ctx, SHARE_IN, rec)
+  }
+  // Tell the owner who joined (best-effort; may be too early if we are not yet a
+  // writer - partner:view + member:publish re-attempt once writable).
+  if (!rec || !rec.linked) await publishMember(ctx, groupId).catch(() => {})
+}
+
+// Use a link for one person. The owner's phone answers it, so this can take until
+// their app is open: wait a moment, then leave it running (also after a restart).
+const LINK_WAIT_MS = 8000
+const LINK_ERRORS = { INVITE_ENDED: 'This link has ended. Ask for a new one.', BAD_LINK: 'This link cannot be read. Ask for a new one.' }
+async function joinByLink (ctx, link) {
+  const { invites, joined } = await shareInvites.start(ctx)
+  let id
+  try {
+    ({ id } = await invites.join(link, { name: (await getProfile(ctx))?.displayName || '', announce: false }))
+  } catch (e) {
+    if (e.code === 'ALREADY_IN') return { groupId: e.groupId }
+    throw LINK_ERRORS[e.code] ? new Error(LINK_ERRORS[e.code]) : e
+  }
+  for (const end = Date.now() + LINK_WAIT_MS; Date.now() < end && !joined.has(id);) await new Promise((resolve) => setTimeout(resolve, 100))
+  return joined.has(id) ? { groupId: joined.get(id) } : { groupId: null, waiting: id }
+}
+
 const MADE_ELSEWHERE = 'This share was made on your other device. Change it there.'
 
 // The remote keys of everyone replicating a base, or null if a peer does not
@@ -938,17 +1192,22 @@ function remoteKeys (base) {
   return out
 }
 
+// The remote keys of this person's own devices that are connected now.
+function ownRemoteKeys () {
+  try {
+    const dl = isDeviceLinkEnabled() ? currentDeviceLink() : null
+    if (dl && dl.personalBase) return remoteKeys(dl.personalBase) || new Set()
+  } catch {}
+  return new Set()
+}
+
 // Is a partner (and not just another of this person's devices) replicating a
 // shared-out base? Falls back to "any peer" when peers cannot be told apart.
 function partnerConnected (ctx, base) {
   if (!baseHasPeer(base)) return false
   const keys = remoteKeys(base)
   if (!keys) return true
-  let own = new Set()
-  try {
-    const dl = isDeviceLinkEnabled() ? currentDeviceLink() : null
-    if (dl && dl.personalBase) own = remoteKeys(dl.personalBase) || new Set()
-  } catch {}
+  const own = ownRemoteKeys()
   for (const k of keys) if (!own.has(k)) return true
   return false
 }
@@ -1026,7 +1285,8 @@ const methods = {
   //    longer needs partner:list (which does base.update() per shared base).
   // See the blank-screen post-mortem in DECISIONS.md.
   'cycle:status': async (_args, ctx) => {
-    const partners = (await membershipsByKind(ctx, 'shared-in')).length
+    // A link still waiting to be let in counts, so a viewer's app opens on it.
+    const partners = (await membershipsByKind(ctx, 'shared-in')).length + (await shareInvites.waitingCount(ctx))
     if (isDeviceLinkEnabled()) {
       // After a move onto an encrypted base the current one is recorded in
       // `personalMeta:current`, and deleting the old copy removes the bootstrap
@@ -1343,7 +1603,10 @@ const methods = {
     }
     if (data.prefs && typeof data.prefs === 'object') {
       // Same whitelist prefs:set uses, so nothing the app can set is dropped here.
-      const next = applyPrefsPatch(await getPrefs(ctx), data.prefs)
+      // Pregnancy mode stays on: leaving it starts sharing again, and that asks first.
+      const cur = await getPrefs(ctx)
+      const { goal, pregnancy, ...rest } = data.prefs
+      const next = applyPrefsPatch(cur, sharingPaused(cur) ? rest : data.prefs)
       await ctx.localDb.put('prefs', next)
       if (isDeviceLinkEnabled()) await ps.putPrefs(ctx, next).catch(() => {})
     }
@@ -1410,14 +1673,32 @@ const methods = {
   // Retry publishing our roster row (call after link:join once writable).
   'device:publish': async (_args, ctx) => ({ published: await privPublishDevice(ctx) }),
 
-  // Remove a linked device from the roster (device-link path only). Cosmetic: it
-  // hides the device from listLinkedDevices; a full unpair/writer-block is a later
-  // concern.
+  // Remove a linked device (device-link path only): see finishRemovals above.
+  // Returns { moved, waitingFor: [names of devices with an older app], renewed: [shares made again] }.
   'device:remove': async ({ pubkey }, ctx) => {
     if (!isDeviceLinkEnabled()) throw new Error('device removal is only available with device-link')
     if (typeof pubkey !== 'string' || !pubkey) throw new Error('pubkey required')
-    await ps.removeDevice(ctx, pubkey)
-    return { ok: true }
+    const label = (await ps.listDevices(ctx)).find((d) => d.pubkey === pubkey)?.label || 'Device'
+    await ownPeers(ctx)
+    await ctx.localDb.put(REMOVAL + pubkey, { pubkey, label, moved: false, why: null, shares: [] })
+    if (_finishing) await _finishing.catch(() => {})
+    let renewed
+    try { renewed = await finishRemovals(ctx) } catch (e) {
+      const left = (await removals(ctx)).find((r) => r.pubkey === pubkey)
+      if (left && !left.moved) { await ctx.localDb.del(REMOVAL + pubkey); throw e }
+      renewed = []
+    }
+    const left = (await removals(ctx)).find((r) => r.pubkey === pubkey)
+    return { moved: !left || left.moved, waitingFor: left && !left.moved ? await ps.devicesNotReady(ctx) : [], renewed }
+  },
+
+  // Removed devices that can still read, because the log has not moved yet.
+  'device:unfinished': async (_args, ctx) => {
+    if (!isDeviceLinkEnabled()) return []
+    const list = (await removals(ctx)).filter((r) => !r.moved)
+    if (!list.length) return []
+    const waitingFor = await ps.devicesNotReady(ctx)
+    return list.map((r) => ({ pubkey: r.pubkey, label: r.label, waitingFor }))
   },
 
   // Moving the private log onto an encrypted base
@@ -1841,16 +2122,40 @@ const methods = {
     if (!(await privHas(ctx))) throw new Error('start tracking on this device first')
     const r = await ctx.createGroup({ name: 'PearPetal share' })
     const rec = (await ctx.localDb.get('groups:joined:' + r.groupId))?.value || {}
-    await ctx.localDb.put('groups:joined:' + r.groupId, { ...rec, kind: 'shared-out', scope, notes: !!notes })
+    const prof = await getProfile(ctx)
+    const link = shareInvites.newLinksOn() ? shareInvites.newInvite({ bootstrap: r.bootstrap, name: prof?.displayName || '' }) : null
+    await ctx.localDb.put('groups:joined:' + r.groupId, { ...rec, kind: 'shared-out', scope, notes: !!notes, ...(link ? { link } : {}) })
     // Claim ownership of the shared base (owner-write-only enforcement keys off
     // this) + project the owner's identity (name/avatar) so the partner sees a
     // name, not "A partner".
-    await writeShareMeta(ctx, r.groupId, scope, await getProfile(ctx), !!notes)
-    const { proj, dayRows } = await computeProjection(ctx)
-    await writeProjection(ctx, r.groupId, scope, proj, dayRows, !!notes)
+    await writeShareMeta(ctx, r.groupId, scope, prof, !!notes, link && [{ id: link.id, expiresAt: link.expiresAt }])
+    if (link) await shareInvites.refresh(ctx)
+    await writeProjection(ctx, r.groupId, scope, await computeProjection(ctx), !!notes)
     // Tell this person's other devices (encrypted personal base only).
     await shareSync.writeRow(ctx, SHARE_OUT, (await ctx.localDb.get('groups:joined:' + r.groupId))?.value)
-    return { groupId: r.groupId, inviteKey: r.inviteKey, scope, notes: !!notes }
+    return { groupId: r.groupId, inviteKey: link ? link.link : r.inviteKey, scope, notes: !!notes }
+  },
+
+  // A new link for a share nobody has joined yet. The link before it stops working.
+  'share:newLink': async ({ groupId }, ctx) => {
+    const m = (await membershipsByKind(ctx, 'shared-out')).find((x) => x.groupId === groupId)
+    if (!m) throw new Error('share not found')
+    if (m.revoked) throw new Error('this share has ended')
+    if (m.linked) throw new Error(MADE_ELSEWHERE)
+    const prof = await getProfile(ctx)
+    const link = shareInvites.newInvite({ bootstrap: m.bootstrap, name: prof?.displayName || '' })
+    let ok = false
+    await changeMeta(ctx, groupId, (meta) => {
+      const all = shareInvites.invitesOf(meta)
+      if (!all.length || all.some((i) => i.used)) return null
+      ok = true
+      return { ...meta, invites: [...all.map((i) => ({ ...i, cancelled: true })), { id: link.id, expiresAt: link.expiresAt }].slice(-5) }
+    })
+    if (!ok) throw new Error('Someone already uses this share. Create another one for the next person.')
+    const rec = (await ctx.localDb.get('groups:joined:' + groupId))?.value || m
+    await ctx.localDb.put('groups:joined:' + groupId, { ...rec, link })
+    await shareInvites.refresh(ctx)
+    return { groupId, inviteKey: link.link }
   },
 
   // Turn the written notes on or off for ONE share that already exists. The only
@@ -1873,8 +2178,7 @@ const methods = {
     const rec = (await ctx.localDb.get('groups:joined:' + groupId))?.value || {}
     await ctx.localDb.put('groups:joined:' + groupId, { ...rec, notes: on })
     await writeShareMeta(ctx, groupId, m.scope, await getProfile(ctx), on)
-    const { proj, dayRows } = await computeProjection(ctx)
-    await writeProjection(ctx, groupId, m.scope, proj, dayRows, on)
+    await writeProjection(ctx, groupId, m.scope, await computeProjection(ctx), on)
     await shareSync.writeRow(ctx, SHARE_OUT, (await ctx.localDb.get('groups:joined:' + groupId))?.value)
     return { groupId, notes: on }
   },
@@ -1911,6 +2215,7 @@ const methods = {
 
   'share:list': async (_args, ctx) => {
     const self = pubkeyHex(ctx)
+    const paused = sharingPaused(await getPrefs(ctx))
     const out = []
     for (const m of await membershipsByKind(ctx, 'shared-out')) {
       // Who has joined this share? Read the base's member:{pubkey} rows (self-signed
@@ -1919,21 +2224,36 @@ const methods = {
       const joiners = []
       const base = ctx.bases.get(m.groupId)
       let metaRevoked = false
+      let invites = m.link ? [m.link] : []
+      await noteViewers(ctx, m).catch(() => {})
       if (base) {
         try {
           await updateOrCarryOn(base)
-          metaRevoked = !!(await base.view.get('share:meta'))?.value?.revoked
+          const meta = (await base.view.get('share:meta'))?.value
+          metaRevoked = !!meta?.revoked
+          invites = shareInvites.invitesOf(meta)
           for await (const { value } of base.view.createReadStream(MEMBER_RANGE)) {
             if (value && value.pubkey && value.pubkey !== self && !value.deleted) {
               joiners.push({ pubkey: value.pubkey, name: value.displayName || null })
             }
           }
+          // Let in by a link, before their own row has arrived.
+          for (const { used } of invites) if (used && !joiners.some((j) => j.pubkey === used.identity)) joiners.push({ pubkey: used.identity, name: used.name || null })
         } catch {}
       }
       // madeHere: false for a share made on another of this person's devices
       // (Part 1: read only here). endedForThem: the partner can see it ended,
       // which for such a share waits for the device that made it.
-      out.push({ groupId: m.groupId, scope: m.scope || 'phase', notes: !!m.notes, seeder: !!m.seeder, inviteKey: reencodeInvite(m), createdAt: m.createdAt || m.joinedAt || 0, joiners, revoked: !!m.revoked, revokedAt: m.revokedAt || null, madeHere: !m.linked, endedForThem: metaRevoked })
+      // A link for one person: shown until it is used or has ended, and only on the
+      // phone that made it. `link` says which: 'open', 'used', 'ended' or 'elsewhere'.
+      let inviteKey = reencodeInvite(m)
+      let link = null
+      if (invites.length) {
+        const open = m.link && invites.find((i) => i.id === m.link.id && !i.cancelled && i.expiresAt > Date.now())
+        link = invites.some((i) => i.used) ? 'used' : m.linked ? 'elsewhere' : open ? 'open' : 'ended'
+        inviteKey = link === 'open' ? m.link.link : null
+      }
+      out.push({ groupId: m.groupId, scope: m.scope || 'phase', notes: !!m.notes, seeder: !!m.seeder, inviteKey, link, linkEndsAt: link === 'open' ? m.link.expiresAt : null, paused, replaces: m.replaces || null, makerGone: !!m.makerGone, createdAt: m.createdAt || m.joinedAt || 0, joiners, revoked: !!m.revoked, revokedAt: m.revokedAt || null, madeHere: !m.linked, endedForThem: metaRevoked })
     }
     out.sort((a, b) => a.createdAt - b.createdAt)
     return out
@@ -1957,7 +2277,8 @@ const methods = {
   // who was offline at revoke time (it replicates whenever they next reconnect).
   // Forward-only: it cannot unsend the projection blocks the partner already has (a
   // P2P invariant). "Remove permanently" (share:remove) is the hard teardown. See
-  // proposals/2026-07-09-sharing-ended.md.
+  // proposals/2026-07-09-sharing-ended.md. It is also emptied, and removed once the
+  // partner has seen it or when nobody ever joined (closeEnded): `removed` says so.
   'share:revoke': async ({ groupId }, ctx) => {
     // Idempotent: a double-fire or a group:updated-triggered reload racing the tap
     // is success, not an error.
@@ -1968,6 +2289,7 @@ const methods = {
     // row ended; that device writes it when the row reaches it.
     let revokePending = false
     if (!m.linked) {
+      await noteViewers(ctx, m).catch(() => {})
       try { await revokeShareMeta(ctx, groupId) } catch { revokePending = true }
     }
     const rec = (await ctx.localDb.get('groups:joined:' + groupId))?.value || m
@@ -1976,23 +2298,32 @@ const methods = {
     else delete next.revokePending
     await ctx.localDb.put('groups:joined:' + groupId, next)
     const row = await shareSync.writeRow(ctx, SHARE_OUT, next)
-    return { ok: true, revoked: true, pending: !!m.linked || revokePending, sentToOtherDevices: !!row }
+    if (!m.linked) await closeEnded(ctx).catch(() => {})
+    watchEnded(ctx)
+    const removed = !(await ctx.localDb.get('groups:joined:' + groupId))
+    return { ok: true, revoked: true, removed, pending: !!m.linked || revokePending, sentToOtherDevices: !!row }
   },
 
-  // End a share made on another of this person's devices and make a new one
-  // here with the same scope and notes setting, so this device becomes the one
-  // that sends updates. A thin wrapper over share:create and share:revoke: the
-  // partner needs the new link, and the old share ends for them the way any
-  // share ended on a device that did not make it does. The new share is made
-  // first, so a failure leaves the old one running.
-  'share:remake': async ({ groupId }, ctx) => {
-    const m = (await membershipsByKind(ctx, 'shared-out')).find((x) => x.groupId === groupId)
+  // End a share and make a new one here with the same settings (or `notes` as
+  // given). The partner needs the new link. Used for a share made on another of this
+  // person's devices, after removing a device, and to start again without the notes
+  // sent before. The new share is made first, so a failure leaves the old one running.
+  // `replaces` names who had the old one, so the card can say who needs the link.
+  'share:remake': async ({ groupId, notes, makerGone = false }, ctx) => {
+    const m = (await methods['share:list']({}, ctx)).find((x) => x.groupId === groupId)
     if (!m) throw new Error('share not found')
-    if (!m.linked) throw new Error('this share was made on this device')
-    const scope = m.scope || 'phase'
-    const made = await methods['share:create']({ scope, notes: scope === 'full' && !!m.notes }, ctx)
+    if (m.revoked) throw new Error('this share has ended')
+    const made = await methods['share:create']({ scope: m.scope, notes: m.scope === 'full' && !!(notes ?? m.notes) }, ctx)
+    const names = m.joiners.length ? m.joiners.map((j) => j.name) : m.replaces?.names || []
+    const rec = (await ctx.localDb.get('groups:joined:' + made.groupId))?.value
+    await ctx.localDb.put('groups:joined:' + made.groupId, { ...rec, seeder: m.seeder, replaces: { names, makerGone: !!makerGone } })
+    if (m.seeder) await methods['seeder:share:set']({ groupId: made.groupId, on: true }, ctx).catch(() => {})
     await methods['share:revoke']({ groupId }, ctx)
-    return { ...made, ended: groupId }
+    if (makerGone) {
+      const old = (await ctx.localDb.get('groups:joined:' + groupId))?.value
+      if (old) await ctx.localDb.put('groups:joined:' + groupId, { ...old, makerGone: true })
+    }
+    return { ...made, ended: groupId, names }
   },
 
   // Remove a share PERMANENTLY: stop announcing/serving that base and forget it
@@ -2007,6 +2338,7 @@ const methods = {
     const removed = ctx.bases.get(groupId)
     if (m.seeder && removed) await dropEverywhere(ctx, b4a.toString(removed.key, 'hex')).catch(() => {})
     await ctx.localDb.del('groups:joined:' + groupId).catch(() => {})
+    await ctx.localDb.del(VIEWERS + groupId).catch(() => {})
     await ctx.destroyGroup(groupId).catch(() => {})
     return { ok: true }
   },
@@ -2023,34 +2355,22 @@ const methods = {
     // that degrades pairing as bases accumulate (proposal 2026-07-09-swarm-topic-accumulation).
     // Device linking (link:join) keeps the default announce:true (own devices stay
     // mutually discoverable).
+    const key = inviteKey.trim()
+    if (shareInvites.isNewLink(key)) return joinByLink(ctx, key)
     const before = new Map((await membershipsByKind(ctx, 'shared-in')).map((x) => [x.groupId, x]))
-    const r = await ctx.joinGroup({ inviteKey: inviteKey.trim(), announce: false })
-    await tagKind(ctx, r.groupId, 'shared-in')
-    const prev = before.get(r.groupId)
-    let rec = (await ctx.localDb.get('groups:joined:' + r.groupId))?.value
-    if (rec && prev) {
-      const merged = { ...rec }
-      if (prev.linked) merged.linked = true
-      if (prev.rejoined) merged.rejoined = true
-      if (prev.joinedBy) merged.joinedBy = prev.joinedBy
-      if (prev.joinedAt) merged.joinedAt = prev.joinedAt
-      await ctx.localDb.put('groups:joined:' + r.groupId, merged)
-      rec = merged
-    }
-    // Tell this person's other devices. Leaving is for good on every device, so
-    // joining again after leaving keeps the share on this device only.
-    if (rec && rec.linked) {
-      // Already open here from another device's row; nothing to write.
-    } else if (rec && (await shareSync.getRow(ctx, SHARE_IN, r.groupId))?.left) {
-      await ctx.localDb.put('groups:joined:' + r.groupId, { ...rec, rejoined: true })
-    } else if (rec) {
-      await shareSync.writeRow(ctx, SHARE_IN, rec)
-    }
-    // Tell the owner who joined (best-effort; may be too early if we are not yet a
-    // writer - partner:view + member:publish re-attempt once writable).
-    if (!rec || !rec.linked) await publishMember(ctx, r.groupId).catch(() => {})
+    const r = await ctx.joinGroup({ inviteKey: key, announce: false })
+    await followShare(ctx, r.groupId, before.get(r.groupId))
     // core's joinGroup looks the owner up again until connected (peerloom-core #28)
     return { groupId: r.groupId }
+  },
+
+  // Links this phone is waiting to be let in with: [{ id, name, expiresAt, why }].
+  // `why` is the owner's phone's answer so far ('used', 'cancelled', 'ended', ...).
+  'partner:pending': async (_args, ctx) => shareInvites.pending(ctx),
+  'partner:cancelJoin': async ({ id }, ctx) => {
+    const { invites } = await shareInvites.start(ctx)
+    await invites.cancel(id)
+    return { ok: true }
   },
 
   // Re-publish this viewer's member identity into every shared-in base. The UI
@@ -2093,16 +2413,18 @@ const methods = {
     const storedPredict = (await base.view.get(predictKey()))?.value || null
     // Bring the owner's day count up to today (see src/partnerFresh.js). A revoked
     // share is shown frozen as it was, so it is left alone.
-    const { phase, predict } = meta?.revoked ? { phase: stored, predict: storedPredict } : freshPartnerPhase(stored, storedPredict, todayIso())
+    const today = ownerDate(Date.now(), stored)
+    const { phase, predict } = meta?.revoked ? { phase: stored, predict: storedPredict } : freshPartnerPhase(stored, storedPredict, today)
+    const oldest = addDays(today, -SUMMARY_WINDOW_DAYS)
     const summary = []
-    for await (const { value } of base.view.createReadStream(SUMMARY_RANGE)) if (value && !value.blank) summary.push(value)
+    for await (const { value } of base.view.createReadStream(SUMMARY_RANGE)) if (value && !value.blank && value.date >= oldest) summary.push(value)
     summary.sort((a, b) => String(b.date).localeCompare(String(a.date)))
     // Non-blocking: never gate the name/phase on the avatar blob fetch (it can
     // take seconds to replicate). Returns the cached avatar or null + kicks off a
     // background fetch; ownerHasAvatar tells the UI to keep polling until it lands.
     const ownerAvatar = resolveAvatarCached(ctx, meta)
     const ownerHasAvatar = !!(meta?.avatarBlob || meta?.avatar)
-    return { scope: meta?.scope || null, notes: !!meta?.notes, ownerPubkey: meta?.ownerPubkey || null, ownerName: meta?.displayName || null, ownerAvatar, ownerHasAvatar, phase, predict, summary, revoked: !!meta?.revoked, revokedAt: meta?.revokedAt || null, asOf: stored?.updatedAt || null, connected: baseHasPeer(base) }
+    return { scope: meta?.scope || null, notes: !!meta?.notes, ownerPubkey: meta?.ownerPubkey || null, ownerName: meta?.displayName || null, ownerAvatar, ownerHasAvatar, phase, predict, summary, today, paused: !!stored?.paused, revoked: !!meta?.revoked, revokedAt: meta?.revokedAt || null, asOf: stored?.updatedAt || null, connected: baseHasPeer(base) }
   },
 
   // --- connections -----------------------------------------------------------
@@ -2172,6 +2494,27 @@ const methods = {
   },
 }
 
+// Once per app start: answer open links, finish what a closed app left halfway.
+const sharesStarted = new WeakSet()
+function startShares (ctx) {
+  if (!ctx || !ctx.store || sharesStarted.has(ctx.engine)) return
+  sharesStarted.add(ctx.engine)
+  shareInvites.start(ctx).catch(() => {})
+  watchEnded(ctx)
+  finishRemovals(ctx).catch(() => {})
+}
+
+shareSync.configure({
+  refreshShares,
+  revokeShareMeta,
+  onEnded: watchEnded,
+  onPersonal: (ctx) => { ownPeers(ctx).catch(() => {}); finishRemovals(ctx).catch(() => {}) },
+})
+shareInvites.configure({
+  changeMeta,
+  joined: async (ctx, { groupId }) => { await followShare(ctx, groupId, null) },
+})
+
 // Run the one-time legacy->personal migration before the first private-base
 // access. migrateIfNeeded is a cheap no-op after the first call (and instant when
 // the flag is off), so wrapping every handler is free and needs no post-init hook
@@ -2183,8 +2526,6 @@ const methods = {
 // EVERY method including cycle:status, which the whole UI is gated on - one stall
 // there and the app is a blank screen forever. migrateIfNeeded stays awaited: it
 // moves the cycle log, so a read must not run before it finishes.
-shareSync.configure({ refreshShares, revokeShareMeta })
-
 const wrapped = {}
 for (const name of Object.keys(methods)) {
   const fn = methods[name]
@@ -2194,6 +2535,7 @@ for (const name of Object.keys(methods)) {
     wrapped[name] = (args, ctx) => migrateIfNeeded(ctx).then(() => {
       maybeSeedOwnerState(ctx).catch(() => {})
       cleanRemovedRows(ctx)
+      startShares(ctx)
       return fn(args, ctx)
     })
   }

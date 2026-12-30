@@ -193,6 +193,8 @@ function getDeviceLink (ctx) {
       listRecords: () => listRecords(ctx.localDb),
       channel: PAIR_CHANNEL,
       platform: '',
+      // In the roster row, so a removed device can be matched to the shares it made.
+      appPubkey: () => b4a.toString(ctx.identity.publicKey, 'hex'),
       encryptNewBases: _encryptNewBases,
       onEvent: (event, data) => {
         try {
@@ -201,6 +203,7 @@ function getDeviceLink (ctx) {
           // replicated remote edit) or the linked-device roster changes.
           if (event === 'personalUpdated' || event === 'linkedDevicesChanged') ctx.emit('group:updated', { personal: true })
           if (event === 'personalUpdated') firePersonalUpdated(ctx)
+          if (event === 'linkedDevicesChanged' && dl) keepName(dl, ctx.localDb).catch(() => {})
         } catch {}
       },
     })
@@ -212,6 +215,7 @@ function getDeviceLink (ctx) {
     if (closed) { try { await dl.stop() } catch {} throw new Error('the engine closed') }
     _dl = dl
     republishOnce(dl)
+    keepName(dl, ctx.localDb).catch(() => {})
     setTimeout(() => firePersonalUpdated(ctx), 0)
     return dl
   })()
@@ -236,6 +240,16 @@ function getDeviceLink (ctx) {
     try { require('./trace').mark('dl:start failed', { err: e && e.message }) } catch {}
   })
   return p
+}
+
+// A move to a new base starts the device list again without this phone's name, so
+// the name is noted here and put back.
+const NAME_KEY = 'local:deviceName'
+async function keepName (dl, localDb) {
+  const me = (await dl.listLinkedDevices()).find((d) => d.self)
+  if (!me) return
+  const saved = (await localDb.get(NAME_KEY).catch(() => null))?.value?.name
+  if (!me.nickname) { if (saved) await dl.setDeviceNickname(saved) } else if (me.nickname !== saved) await localDb.put(NAME_KEY, { name: me.nickname })
 }
 
 // Drop the cached instance (tests model a fresh worklet).

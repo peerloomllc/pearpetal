@@ -702,9 +702,9 @@ function SetupWizard ({ onDone }) {
 
 // --- sharing (owner side) + partner view ------------------------------------
 const SCOPE_OPTS = [
-  { key: 'phase', label: 'Phase only', desc: 'Current phase + next period date' },
+  { key: 'phase', label: 'Phase only', desc: 'Current phase, cycle day and next period date. No fertile days' },
   { key: 'fertility', label: 'Fertility', desc: 'Adds the fertile window + ovulation estimate' },
-  { key: 'full', label: 'Full', desc: 'Adds a day summary (coarse symptoms; your written notes only if you switch them on)' },
+  { key: 'full', label: 'Full', desc: 'Adds a summary of the last three weeks (coarse symptoms; your written notes only if you switch them on)' },
 ]
 const PHASE_LABEL = { menstrual: 'Menstrual', follicular: 'Follicular', fertile: 'Fertile', luteal: 'Luteal' }
 
@@ -715,6 +715,7 @@ function Sharing ({ onClose, onOpenPartner }) {
   // Full share the person then narrowed.
   const [withNotes, setWithNotes] = useState(false)
   const [notesFor, setNotesFor] = useState(null) // the existing share being switched ON
+  const [notesOffFor, setNotesOffFor] = useState(null) // a joined share whose notes are being switched OFF
   const [remakeFor, setRemakeFor] = useState(null) // a share made on the other phone, being remade here
   const [shares, setShares] = useState([])
   const [partners, setPartners] = useState([])
@@ -753,17 +754,33 @@ function Sharing ({ onClose, onOpenPartner }) {
     setBusyRevoke(groupId)
     try { await call('share:revoke', { groupId }); haptic('warn'); await load() } catch (e) { setErr(e.message) } finally { setBusyRevoke(null) }
   }
+  // Turning notes off. Nobody has opened the link yet: a new share and link take its
+  // place, so the notes already on the old one never arrive. Otherwise there is a choice.
+  const notesOff = (s) => {
+    if ((s.joiners || []).length) { setNotesOffFor(s); return }
+    setAsking({
+      title: 'Turn your notes off?',
+      text: 'Nobody has opened this link yet. You get a new link without your notes, and the old one stops working.',
+      confirmLabel: 'Make a new link',
+      closeLabel: 'Keep notes on',
+      onConfirm: () => { setAsking(null); remake(s.groupId, { notes: false }) },
+    })
+  }
+  const newLink = async (groupId) => {
+    setErr('')
+    try { await call('share:newLink', { groupId }); haptic('success'); await load() } catch (e) { setErr(e.message) }
+  }
   const setNotes = async (groupId, on) => {
     setErr('')
     try { await call('share:setNotes', { groupId, notes: on }); haptic(on ? 'success' : 'warn'); setNotesFor(null); await load() } catch (e) { setErr(e.message) }
   }
   // End a share made on the other phone and make it again here (share:remake),
   // then show the new share the way Create does.
-  const remake = async (groupId) => {
+  const remake = async (groupId, opts = {}) => {
     if (busyRevoke) return
     setErr('')
     setBusyRevoke(groupId)
-    try { await call('share:remake', { groupId }); haptic('success'); setRemakeFor(null); await load() } catch (e) { setErr(e.message) } finally { setBusyRevoke(null) }
+    try { await call('share:remake', { groupId, ...opts }); haptic('success'); setRemakeFor(null); await load() } catch (e) { setErr(e.message) } finally { setBusyRevoke(null) }
   }
   const remove = async (groupId) => {
     if (busyRevoke) return
@@ -774,7 +791,9 @@ function Sharing ({ onClose, onOpenPartner }) {
     const names = (s.joiners || []).map((j) => j.name).filter(Boolean)
     setAsking({
       title: names.length ? `End sharing with ${names.join(', ')}?` : 'End this share?',
-      text: 'They will see that sharing ended and get no more updates. They keep what already reached their phone. This cannot be undone.',
+      text: (s.joiners || []).length
+        ? 'They will see that sharing ended. The phase, dates and days leave their screen the next time their app connects. What already reached their phone cannot be taken back. This cannot be undone.'
+        : 'Nobody has opened this link. It stops working and goes from this list.',
       confirmLabel: 'End share',
       closeLabel: 'Keep sharing',
       onConfirm: () => { setAsking(null); revoke(s.groupId) },
@@ -782,7 +801,9 @@ function Sharing ({ onClose, onOpenPartner }) {
   }
   const askRemove = (s) => setAsking({
     title: 'Remove this share?',
-    text: 'It goes from this list for good. If they have not opened the app since you ended it, they may never see that sharing ended.',
+    text: s.makerGone
+      ? 'It goes from this list for good.'
+      : 'It goes by itself once their phone has seen that sharing ended, or after 30 days. Remove it now and they may keep seeing the last update.',
     confirmLabel: 'Remove',
     closeLabel: 'Keep it',
     onConfirm: () => { setAsking(null); remove(s.groupId) },
@@ -822,18 +843,19 @@ function Sharing ({ onClose, onOpenPartner }) {
           </div>
         )}
         <Btn onClick={create} disabled={creating} style={{ opacity: creating ? 0.6 : 1 }}>{creating ? 'Creating…' : 'Create a share link'}</Btn>
-        <div style={{ color: colors.text.muted, fontSize: 12 }}>Anyone with the link can view what you choose to share, so send it only to people you trust. They can view but never edit. Your full log stays on your devices, and your written notes with it unless you switch them on above. Revoking stops future updates, but cannot unsend what was already received.</div>
+        <div style={{ color: colors.text.muted, fontSize: 12 }}>Anyone with the link can view what you choose to share, so send it only to people you trust. They can view but never edit. Your full log stays on your devices, and your written notes with it unless you switch them on above. Ending a share takes your cycle off their screen, but cannot take back what already reached their phone.</div>
       </div>
 
       {activeShares.length > 0 && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: spacing.sm }}>
           <div style={{ fontSize: 13, color: colors.text.muted, textAlign: 'center' }}>People you share with</div>
+          {activeShares.some((s) => s.paused) && <div style={{ color: colors.text.secondary, fontSize: 12, textAlign: 'center', lineHeight: 1.45 }}>Sharing is paused while pregnancy mode is on. They see "Paused" and nothing else.</div>}
           {activeShares.map((s) => {
             const joiners = s.joiners || []
             const named = joiners.map((j) => j.name).filter(Boolean)
             const title = shareTitle(s)
             const on = qrFor === s.groupId
-            const extras = shareCardExtras(s)
+            const extras = shareCardExtras(s, (ms) => `${sharedOn(ms)}, ${sharedAt(ms)}`)
             return (
               <div key={s.groupId} style={{ ...card, padding: spacing.md, display: 'flex', flexDirection: 'column', gap: spacing.sm }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: spacing.md }}>
@@ -846,11 +868,18 @@ function Sharing ({ onClose, onOpenPartner }) {
                     {s.madeHere === false && <div style={{ color: colors.text.muted, fontSize: 12 }}>Made on your other phone</div>}
                   </div>
                   <div style={{ display: 'flex', gap: spacing.xs, flexShrink: 0 }}>
-                    <IconBtn label='Show QR' onClick={() => setQrFor(s.groupId)} active={on}><QrCode size={18} weight={on ? 'fill' : 'regular'} /></IconBtn>
-                    <IconBtn label='Copy link' onClick={() => copy(shareUrl(s.inviteKey))}><Copy size={18} /></IconBtn>
+                    {s.inviteKey && <IconBtn label='Show QR' onClick={() => setQrFor(s.groupId)} active={on}><QrCode size={18} weight={on ? 'fill' : 'regular'} /></IconBtn>}
+                    {s.inviteKey && <IconBtn label='Copy link' onClick={() => copy(shareUrl(s.inviteKey))}><Copy size={18} /></IconBtn>}
                     <IconBtn label='Revoke share' onClick={() => askRevoke(s)} disabled={busyRevoke === s.groupId} color={colors.error}><Trash size={18} /></IconBtn>
                   </div>
                 </div>
+                {extras.sendLine && <div style={{ color: colors.text.secondary, fontSize: 12, lineHeight: 1.45 }}>{extras.sendLine}</div>}
+                {extras.linkLine && (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: spacing.sm }}>
+                    <span style={{ color: colors.text.muted, fontSize: 12, flex: 1, lineHeight: 1.45 }}>{extras.linkLine}</span>
+                    {extras.canNewLink && <Btn kind='ghost' onClick={() => newLink(s.groupId)} style={{ padding: '6px 12px', fontSize: 13, flexShrink: 0 }}>New link</Btn>}
+                  </div>
+                )}
                 {/* Only Full carries notes, and only this share's own switch says
                     so - one person's share is never changed by another's. */}
                 {s.scope === 'full' && (
@@ -861,7 +890,7 @@ function Sharing ({ onClose, onOpenPartner }) {
                     </div>
                     {s.madeHere !== false && (
                       <Toggle on={!!s.notes} label='Share my written notes with this person'
-                        onClick={() => { haptic('light'); if (s.notes) setNotes(s.groupId, false); else setNotesFor(s) }} />
+                        onClick={() => { haptic('light'); if (s.notes) notesOff(s); else setNotesFor(s) }} />
                     )}
                   </div>
                 )}
@@ -887,6 +916,22 @@ function Sharing ({ onClose, onOpenPartner }) {
               </div>
               <Btn onClick={async () => { await setNotes(notesFor.groupId, true); close() }}>Share my notes</Btn>
               <Btn kind='ghost' onClick={close}>Keep them private</Btn>
+            </>
+          )}
+        </BottomSheet>
+      )}
+
+      {notesOffFor && (
+        <BottomSheet onClose={() => setNotesOffFor(null)}>
+          {(close) => (
+            <>
+              <div style={{ fontSize: 16, fontWeight: 600, textAlign: 'center' }}>Stop sharing your notes?</div>
+              <div style={{ color: colors.text.secondary, fontSize: 13, textAlign: 'center', lineHeight: 1.5 }}>
+                New notes stay with you, and the old ones leave their screen. The old ones may still be on their phone. To take those off too, end this share and send them a new link.
+              </div>
+              <Btn onClick={async () => { await setNotes(notesOffFor.groupId, false); close() }}>Only stop new notes</Btn>
+              <Btn kind='ghost' onClick={async () => { await remake(notesOffFor.groupId, { notes: false }); close() }}>End it and make a new link</Btn>
+              <Btn kind='ghost' onClick={close}>Keep sharing notes</Btn>
             </>
           )}
         </BottomSheet>
@@ -919,13 +964,15 @@ function Sharing ({ onClose, onOpenPartner }) {
                 <div style={{ minWidth: 0, flex: 1 }}>
                   <div style={{ color: colors.text.secondary, fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{who}</div>
                   <div style={{ color: colors.text.muted, fontSize: 12 }}>Ended{s.revokedAt ? ` ${sharedOn(s.revokedAt)}` : ''} · no longer updating</div>
-                  {s.madeHere === false && !s.endedForThem && <div style={{ color: colors.text.muted, fontSize: 12 }}>Ends for them when your other phone next connects</div>}
+                  {s.makerGone
+                    ? <div style={{ color: colors.text.muted, fontSize: 12 }}>Made on the phone you removed, so it cannot end on their screen. Ask them to remove it.</div>
+                    : s.madeHere === false && !s.endedForThem && <div style={{ color: colors.text.muted, fontSize: 12 }}>Ends for them when your other phone next connects</div>}
                 </div>
                 <IconBtn label='Remove permanently' onClick={() => askRemove(s)} disabled={busyRevoke === s.groupId} color={colors.error}><Trash size={18} /></IconBtn>
               </div>
             )
           })}
-          <div style={{ color: colors.text.muted, fontSize: 11, textAlign: 'center' }}>They keep the last update they received. Remove permanently once they have opened the app to see the change.</div>
+          <div style={{ color: colors.text.muted, fontSize: 11, textAlign: 'center' }}>Each one goes from this list once their phone has seen that sharing ended, or after 30 days.</div>
         </div>
       )}
 
@@ -942,14 +989,35 @@ function Sharing ({ onClose, onOpenPartner }) {
             <span style={{ display: 'flex', alignItems: 'center', gap: spacing.xs, color: colors.text.muted, fontSize: 12, flexShrink: 0, textTransform: p.revoked ? 'none' : 'capitalize' }}>{p.revoked ? 'Sharing ended' : (p.scope || '...')}<CaretRight size={14} color={colors.text.muted} weight='regular' /></span>
           </button>
         ))}
+        <WaitingJoins />
         <Btn kind='ghost' onClick={() => setJoinOpen(true)}>View a partner's cycle</Btn>
       </div>
       {err && <div style={{ color: colors.error, textAlign: 'center', fontSize: 14 }}>{err}</div>}
-      {joinOpen && <JoinPartnerSheet onClose={() => setJoinOpen(false)} onJoined={(groupId) => { setJoinOpen(false); onOpenPartner(groupId) }} />}
+      {joinOpen && <JoinPartnerSheet onClose={() => setJoinOpen(false)} onJoined={(groupId) => { setJoinOpen(false); if (groupId) onOpenPartner(groupId) }} />}
       {asking && <SeederModal {...asking} danger onClose={() => setAsking(null)} />}
       {qrFor && (() => { const sh = shares.find((s) => s.groupId === qrFor); return sh ? <ShareQrSheet share={sh} onClose={() => setQrFor(null)} /> : null })()}
     </div>
   )
+}
+
+// Links this phone used that the owner's phone has not answered yet. It answers
+// only while their app is open, so this can stay here for a while.
+function WaitingJoins () {
+  const [list, setList] = useState([])
+  const load = useCallback(async () => setList(await call('partner:pending').catch(() => null) || []), [])
+  useSynced(load)
+  return list.map((j) => {
+    const gone = ['used', 'cancelled', 'ended', 'wrong-group'].includes(j.why)
+    return (
+      <div key={j.id} style={{ ...card, padding: spacing.md, display: 'flex', alignItems: 'center', gap: spacing.md }}>
+        <div style={{ minWidth: 0, flex: 1 }}>
+          <div style={{ color: colors.text.primary, fontWeight: 500 }}>{gone ? (j.why === 'used' ? 'Someone else already used this link' : 'This link no longer works') : j.name ? `Waiting for ${j.name}'s phone` : 'Waiting for their phone'}</div>
+          <div style={{ color: colors.text.muted, fontSize: 12, marginTop: 2, lineHeight: 1.45 }}>{gone ? 'Ask them for a new one.' : 'Their cycle opens here once they have PearPetal open too.'}</div>
+        </div>
+        <Btn kind='ghost' onClick={async () => { await call('partner:cancelJoin', { id: j.id }).catch(() => {}); load() }} style={{ padding: '6px 12px', fontSize: 13, flexShrink: 0 }}>{gone ? 'Remove' : 'Stop waiting'}</Btn>
+      </div>
+    )
+  })
 }
 
 // The invite QR as a bottom sheet, opened from a share row's QR button. It watches
@@ -1026,7 +1094,7 @@ function JoinPartnerSheet ({ onClose, onJoined }) {
   // plausible invite key (long base64/base64url blob). Real validation still
   // happens on join; this just stops taps on an empty/garbage box.
   const parsed = parseInvite(code)
-  const valid = parsed.length >= 24 && /^[A-Za-z0-9+/=_-]+$/.test(parsed)
+  const valid = parsed.length >= 24 && /^(2\.)?[A-Za-z0-9+/=_-]+$/.test(parsed)
   const join = async (raw) => {
     setErr(''); setBusy(true)
     try {
@@ -1058,14 +1126,14 @@ function JoinPartnerSheet ({ onClose, onJoined }) {
 // One shared day on the partner's screen. The written note only exists here when
 // the owner switched notes on for THIS share, so its absence is not something to
 // explain away - most shares will never have one.
-function PartnerDayRow ({ row }) {
+function PartnerDayRow ({ row, today }) {
   const [open, setOpen] = useState(false)
   const note = typeof row.note === 'string' ? row.note : ''
   return (
     <div style={{ ...card, padding: spacing.md, display: 'flex', flexDirection: 'column', gap: note ? spacing.sm : 0 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: spacing.md }}>
         <span style={{ width: 12, height: 12, borderRadius: radius.full, background: row.flow ? colors.flow.medium : colors.track, flexShrink: 0 }} />
-        <span style={{ color: colors.text.primary, fontWeight: 500, width: 104 }}>{row.date === todayIso() ? 'Today' : fmtDate(row.date)}</span>
+        <span style={{ color: colors.text.primary, fontWeight: 500, width: 104 }}>{row.date === today ? 'Today' : fmtDate(row.date)}</span>
         <span style={{ color: colors.text.secondary, fontSize: 13, flex: 1 }}>{(row.symptomTags || []).join(' · ') || '-'}</span>
       </div>
       {note && (
@@ -1173,16 +1241,23 @@ function PartnerView ({ groupId, onClose, onLeft }) {
 
   const phase = data?.phase
   const predict = data?.predict
+  const today = data?.today || todayIso() // the date on the owner's phone
   // Build a dial projection from the partner's scoped view. cycleLen is derived
   // from the shared next-period date (partner never receives it directly). Fertile
   // window / ovulation only arrive on fertility/full scope; the dial estimates them
   // when absent. The owner's flower species is a device-local pref (never shared),
   // so the partner dial uses the default.
-  const rawCycleLen = phase ? (phase.dayOfCycle || 1) + (predict?.nextPeriodStart ? isoDiff(todayIso(), predict.nextPeriodStart) : 14) : 28
+  const rawCycleLen = phase ? (phase.dayOfCycle || 1) + (predict?.nextPeriodStart ? isoDiff(today, predict.nextPeriodStart) : 14) : 28
   // Past the expected date with no period logged. Said as a plain date, never as
   // "late": that is for the owner to say.
-  const pastExpected = !data?.revoked && !!predict?.nextPeriodStart && predict.nextPeriodStart < todayIso()
-  const partnerPred = phase ? {
+  const pastExpected = !data?.revoked && !!predict?.nextPeriodStart && predict.nextPeriodStart < today
+  const paused = !!data?.paused && !data.revoked
+  // An ended share arrives empty, unless their app is an older one.
+  const emptied = !!data?.revoked && phase?.dayOfCycle == null && !predict?.nextPeriodStart
+  const known = phase && !paused && !emptied
+  // Fertile days are drawn only when they were sent.
+  const noFertile = !predict?.fertileStart
+  const partnerPred = known ? {
     known: true,
     phase: phase.phase,
     dayOfCycle: phase.dayOfCycle,
@@ -1216,23 +1291,29 @@ function PartnerView ({ groupId, onClose, onLeft }) {
         <div style={{ ...card, borderLeft: `3px solid ${colors.primary}`, display: 'flex', flexDirection: 'column', gap: spacing.xs }}>
           <div style={{ fontSize: 15, fontWeight: 600 }}>Sharing ended</div>
           <div style={{ color: colors.text.secondary, fontSize: 13, lineHeight: 1.45 }}>
-            {data.ownerName ? `${data.ownerName} stopped sharing their cycle` : 'This person stopped sharing their cycle'}{data.revokedAt ? ` on ${sharedOn(data.revokedAt)}` : ''}. What you see below is the last update you received.
+            {data.ownerName ? `${data.ownerName} stopped sharing their cycle` : 'This person stopped sharing their cycle'}{data.revokedAt ? ` on ${sharedOn(data.revokedAt)}` : ''}. {emptied ? 'Their cycle is no longer shown here.' : 'What you see below is the last update you received.'}
           </div>
           <Btn kind='ghost' onClick={() => setAskLeave(true)} style={{ color: colors.error, marginTop: spacing.xs }}>Remove</Btn>
         </div>
       )}
       {data && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: spacing.lg, opacity: data.revoked ? 0.5 : 1 }}>
-          {phase && (
+          {known && (
             <div style={{ ...card, display: 'flex', flexDirection: 'column', alignItems: 'stretch' }}>
-              <PetalDial pred={partnerPred} today={todayIso()} flower='rose' hideFertile={pastExpected} />
+              <PetalDial pred={partnerPred} today={today} flower='rose' hideFertile={noFertile || pastExpected} />
             </div>
           )}
-          <div style={{ ...card, display: 'flex', flexDirection: 'column', gap: spacing.sm }}>
+          {paused && (
+            <div style={{ ...card, display: 'flex', flexDirection: 'column', gap: spacing.xs }}>
+              <div style={{ fontSize: 18, fontWeight: 600 }}>Sharing is paused</div>
+              <div style={{ color: colors.text.secondary, fontSize: 13, lineHeight: 1.45 }}>You see nothing of their cycle for now. It comes back here if they start sharing again.</div>
+            </div>
+          )}
+          {!paused && !emptied && <div style={{ ...card, display: 'flex', flexDirection: 'column', gap: spacing.sm }}>
             <div style={{ fontSize: 13, color: colors.text.muted }}>Current phase</div>
             <div style={{ fontSize: 24, fontWeight: 600, color: colors.primary }}>{phase ? (PHASE_LABEL[phase.phase] || phase.phase) : 'Not shared yet'}</div>
             {phase?.dayOfCycle != null && <div style={{ color: colors.text.secondary, fontSize: 14 }}>Day {phase.dayOfCycle} of cycle</div>}
-          </div>
+          </div>}
           {!data.revoked && (
             <div style={{ ...card, display: 'flex', flexDirection: 'column', gap: spacing.sm }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: spacing.sm }}>
@@ -1244,18 +1325,19 @@ function PartnerView ({ groupId, onClose, onLeft }) {
               {!connected && <Btn kind='ghost' onClick={checkNow} disabled={checking}>{checking ? 'Checking…' : 'Check for updates'}</Btn>}
             </div>
           )}
-          {predict && (
+          {known && predict && (
             <div style={{ ...card, display: 'flex', flexDirection: 'column', gap: spacing.sm }}>
               {predict.nextPeriodStart && <Row label='Next period' value={`${pastExpected ? 'Expected ' : ''}${fmtDate(predict.nextPeriodStart)}`} />}
               {predict.fertileStart && <Row label='Fertile window' value={`${fmtDate(predict.fertileStart)} - ${fmtDate(predict.fertileEnd)}`} />}
               {predict.ovulationEst && <Row label='Ovulation (est.)' value={fmtDate(predict.ovulationEst)} />}
+              {noFertile && !pastExpected && data.scope !== 'phase' && <div style={{ color: colors.text.muted, fontSize: 12 }}>No fertile days are shared right now.</div>}
             </div>
           )}
           {data.scope === 'full' && (data.summary || []).length > 0 && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: spacing.sm }}>
               <div style={{ fontSize: 13, color: colors.text.muted, marginLeft: spacing.xs }}>Recent days</div>
               {data.summary.map((s) => (
-                <PartnerDayRow key={s.date} row={s} />
+                <PartnerDayRow key={s.date} row={s} today={today} />
               ))}
             </div>
           )}
@@ -1266,7 +1348,7 @@ function PartnerView ({ groupId, onClose, onLeft }) {
       {askLeave && (
         <SeederModal danger
           title={data?.revoked ? 'Remove this cycle?' : 'Stop viewing this cycle?'}
-          text={data?.revoked ? 'The last update you received goes from this phone. You cannot get it back.' : 'It goes from this phone. To see it again you need their link.'}
+          text={emptied ? 'It goes from this phone.' : data?.revoked ? 'The last update you received goes from this phone. You cannot get it back.' : 'It goes from this phone. To see it again you need their link.'}
           confirmLabel={data?.revoked ? 'Remove' : 'Stop viewing'} closeLabel='Keep it'
           onConfirm={() => { setAskLeave(false); leave() }} onClose={() => setAskLeave(false)} />
       )}
@@ -1485,7 +1567,7 @@ function DayEditorSheet ({ date, setDate, onSaved, onClose, onEditPeriod }) {
               {anythingLogged && (confirmDel ? (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: spacing.sm, borderTop: `1px solid ${colors.divider}`, paddingTop: spacing.md }}>
                   <div style={{ color: colors.text.secondary, fontSize: 13, textAlign: 'center', lineHeight: 1.5 }}>
-                    {date === todayIso() ? 'Remove everything logged today?' : `Remove everything logged on ${fmtDate(date)}?`} The flow, symptoms and notes on this day go. A period you logged stays in Your periods. An encrypted old copy stays inside the app on each of your phones until you use Erase everything there.
+                    {date === todayIso() ? 'Remove everything logged today?' : `Remove everything logged on ${fmtDate(date)}?`} The flow, symptoms and notes on this day go.{notesShared && row.notes ? ' Your partner could read this note and may keep it.' : ''} A period you logged stays in Your periods. An encrypted old copy stays inside the app on each of your phones until you use Erase everything there, or remove a linked device and then delete the older copy.
                   </div>
                   <Btn onClick={() => removeDay(close)} disabled={removing} style={{ background: colors.error, opacity: removing ? 0.6 : 1 }}>{removing ? 'Removing…' : 'Remove'}</Btn>
                   <Btn kind='ghost' onClick={() => setConfirmDel(false)}>Keep it</Btn>
@@ -1539,11 +1621,12 @@ function ViewerHome ({ onOpenPartner, onBecomeOwner }) {
           <span style={{ display: 'flex', alignItems: 'center', gap: spacing.xs, color: p.available === false ? colors.error : p.revoked ? colors.text.secondary : colors.text.muted, fontSize: 12, flexShrink: 0, textTransform: (p.available === false || p.revoked) ? 'none' : 'capitalize' }}>{p.available === false ? 'Will not open' : p.revoked ? 'Sharing ended' : (p.scope || '...')}<CaretRight size={14} color={colors.text.muted} weight='regular' /></span>
         </button>
       ))}
+      <WaitingJoins />
       {/* Accept a NEW invite (paste link / scan QR) - a viewer can be shared with by
           more than one owner, so this is always available, not just at first join. */}
       <Btn onClick={() => setJoinOpen(true)}>View a partner's cycle</Btn>
       <Btn kind='ghost' onClick={onBecomeOwner}>Start tracking my own cycle</Btn>
-      {joinOpen && <JoinPartnerSheet onClose={() => setJoinOpen(false)} onJoined={(groupId) => { setJoinOpen(false); load(); onOpenPartner(groupId) }} />}
+      {joinOpen && <JoinPartnerSheet onClose={() => setJoinOpen(false)} onJoined={(groupId) => { setJoinOpen(false); load(); if (groupId) onOpenPartner(groupId) }} />}
     </div>
   )
 }
@@ -2019,6 +2102,40 @@ function ProfileCard () {
       {msg && <div style={{ color: colors.error, fontSize: 12 }}>{msg}</div>}
       <input ref={fileRef} type='file' accept='image/*' onChange={onFile} style={{ display: 'none' }} />
     </div>
+  )
+}
+
+// Pregnancy mode pauses every share, so switching it on or off with someone to share
+// with asks first. ask: { patch, on, shares }.
+function GoalSharingSheet ({ ask, onSave, onClose }) {
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  const go = async (close, end) => {
+    setBusy(true); setErr('')
+    try {
+      if (end) for (const sh of ask.shares) await call('share:revoke', { groupId: sh.groupId })
+      await onSave(ask.patch)
+      close(true)
+    } catch (e) { setErr(e.message) } finally { setBusy(false) }
+  }
+  const full = ask.shares.some((sh) => sh.scope === 'full')
+  return (
+    <BottomSheet locked={busy} onClose={onClose}>
+      {(close) => (
+        <>
+          <div style={{ fontSize: 16, fontWeight: 600, textAlign: 'center' }}>{ask.on ? 'What about sharing?' : 'Start sharing again?'}</div>
+          <div style={{ color: colors.text.secondary, fontSize: 13, textAlign: 'center', lineHeight: 1.5 }}>
+            {ask.on
+              ? 'You share your cycle with someone. In pregnancy mode there is no phase to send. With a pause they see "Paused", not why. Ending takes your cycle off their screen for good.'
+              : `Sharing is paused. Start again and they see your phase and dates${full ? ', and the days you logged in the last three weeks' : ''}.`}
+          </div>
+          {err && <div style={{ color: colors.error, fontSize: 13, textAlign: 'center' }}>{err}</div>}
+          <Btn onClick={() => go(close, false)} disabled={busy}>{ask.on ? 'Pause sharing' : 'Start sharing again'}</Btn>
+          <Btn kind='ghost' onClick={() => go(close, true)} disabled={busy} style={{ color: colors.error }}>End sharing</Btn>
+          <Btn kind='ghost' onClick={() => close()} disabled={busy}>{ask.on ? 'Cancel' : 'Stay in pregnancy mode'}</Btn>
+        </>
+      )}
+    </BottomSheet>
   )
 }
 
@@ -2551,11 +2668,11 @@ function OldCopyNotice () {
   }
   return (
     <div style={{ ...card, display: 'flex', flexDirection: 'column', gap: spacing.sm }}>
-      <div style={{ color: colors.text.primary, fontWeight: 600 }}>Your log is now encrypted</div>
+      <div style={{ color: colors.text.primary, fontWeight: 600 }}>Your log has moved</div>
       <div style={{ fontSize: 13, color: colors.text.secondary }}>
         {st.canDeleteLegacy
-          ? 'An older, unencrypted copy is still on this phone. Delete it?'
-          : 'An older, unencrypted copy is still on this phone. It can be deleted once your other linked phones have updated and moved over too.'}
+          ? 'An older copy of your log is still on this phone. Delete it?'
+          : 'An older copy of your log is still on this phone. It can be deleted once your other linked phones have updated and moved over too.'}
       </div>
       {st.canDeleteLegacy && (
         <div style={{ display: 'flex', gap: spacing.sm }}>
@@ -2589,6 +2706,12 @@ async function nameSelfOnce () {
   } catch {} finally { _namingBusy = false }
 }
 
+const joinNames = (names) => [...new Set(names)].join(', ').replace(/, ([^,]*)$/, ' and $1')
+// A removed device can read new entries until every device that stays can move the log.
+const stillReads = (label, waitingFor) => (waitingFor?.length
+  ? `It can still read new entries until PearPetal is updated on ${joinNames(waitingFor)}. After that this finishes by itself.`
+  : 'It can still read new entries for now. PearPetal tries again by itself.')
+
 // Linked devices, as a collapsible settings card (consistent with the other
 // settings sections; keeps the Settings tab active, unlike a separate screen).
 // Shows the roster (rename your own device - it self-attests + syncs), plus the
@@ -2599,16 +2722,37 @@ function DevicesCard () {
   const [open, setOpen] = useState(false)
   const [editing, setEditing] = useState(false)
   const [name, setName] = useState('')
-  const [removing, setRemoving] = useState(null) // the device awaiting a remove confirmation
+  const [removing, setRemoving] = useState(null) // { ...device, names, follows } awaiting a remove confirmation
+  const [unfinished, setUnfinished] = useState([]) // removed devices that can still read (device:unfinished)
+  const [done, setDone] = useState(null) // the pop-up after a removal
   const [busy, setBusy] = useState(false)
   const load = useCallback(async () => {
     if (!open) return
     const list = await call('device:getAll').catch(() => [])
     list.sort((a, b) => (b.self ? 1 : 0) - (a.self ? 1 : 0)) // this device always on top
     setDevices(list)
+    setUnfinished(await call('device:unfinished').catch(() => null) || [])
     try { const r = await call('link:invite'); setInvite(r.inviteKey) } catch {}
   }, [open])
   useSynced(load)
+  // What a removal touches: who shares end and start again for, and whose cycle the
+  // removed device can still see.
+  const askRemoveDevice = async (d) => {
+    const [shares, partners] = await Promise.all([call('share:list').catch(() => []), call('partner:list').catch(() => [])])
+    const live = shares.filter((s) => !s.revoked)
+    setRemoving({ ...d, shares: live.length, names: [...new Set(live.flatMap((s) => (s.joiners || []).map((j) => j.name).filter(Boolean)))], follows: partners.filter((p) => !p.revoked).map((p) => p.ownerName || 'your partner') })
+  }
+  const removeDevice = async (close) => {
+    setBusy(true)
+    let next = null
+    try {
+      const r = await call('device:remove', { pubkey: removing.pubkey })
+      haptic('success')
+      if (r.moved === false) next = { title: 'Almost done', text: `${removing.label} can no longer change your log. ${stillReads(removing.label, r.waitingFor)}` }
+      else if (r.renewed?.length) next = { title: 'Send a new link', text: `${joinNames(r.renewed.flatMap((x) => x.names || []).filter(Boolean)) || 'Your partner'} needs a new link to keep seeing your cycle. You find it in Sharing.` }
+    } catch (e) { next = { title: 'Could not remove it', text: e.message } }
+    setBusy(false); close(true); setDone(next); load()
+  }
   const inviteLink = linkUrl(invite)
   const share = () => call('shell:share', { title: 'Link a device to PearPetal', text: inviteLink }).catch(() => {})
   const copy = async () => { try { await navigator.clipboard.writeText(inviteLink); haptic('success') } catch { share() } }
@@ -2639,7 +2783,7 @@ function DevicesCard () {
                   </button>
                 )}
                 {!d.self && (
-                  <button onClick={() => { haptic('light'); setRemoving(d) }} aria-label='Remove this device' style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 4, display: 'inline-flex', flexShrink: 0 }}>
+                  <button onClick={() => { haptic('light'); askRemoveDevice(d) }} aria-label='Remove this device' style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 4, display: 'inline-flex', flexShrink: 0 }}>
                     <Trash size={16} color={colors.text.muted} />
                   </button>
                 )}
@@ -2657,18 +2801,31 @@ function DevicesCard () {
           <Btn kind='ghost' onClick={share} style={{ flex: 1 }}>Share</Btn>
         </div>
       </div>
+      {unfinished.map((d) => (
+        <div key={d.pubkey} style={{ ...card, padding: spacing.md, borderLeft: `3px solid ${colors.warn}`, color: colors.text.secondary, fontSize: 13, lineHeight: 1.45 }}>
+          {d.label} is removed. {stillReads(d.label, d.waitingFor)}
+        </div>
+      ))}
+      {done && <SeederModal {...done} onClose={() => setDone(null)} closeLabel='OK' />}
       {removing && (
         <BottomSheet locked={busy} onClose={() => setRemoving(null)}>
           {(close) => (
             <>
               <div style={{ fontSize: 16, fontWeight: 600, textAlign: 'center' }}>Remove {removing.label && removing.label !== 'Device' ? removing.label : 'this device'}?</div>
               <div style={{ color: colors.text.secondary, fontSize: 13, textAlign: 'center', lineHeight: 1.5 }}>
-                It can no longer change your cycle log. It keeps what is already on it. To link it again later, clear PearPetal's data on it first.
+                It can no longer read or change your cycle log. It keeps what is already on it. To link it again later, clear PearPetal's data on it first.
               </div>
-              <div style={{ color: colors.text.secondary, fontSize: 13, textAlign: 'center', lineHeight: 1.5 }}>
-                If you share your cycle with a partner, it can still see those updates until you end the share. Ending is in Sharing.
-              </div>
-              <Btn onClick={async () => { setBusy(true); try { await call('device:remove', { pubkey: removing.pubkey }); haptic('success') } catch {} setBusy(false); close(true); load() }} disabled={busy} style={{ background: colors.error, opacity: busy ? 0.6 : 1 }}>{busy ? 'Removing…' : 'Remove'}</Btn>
+              {removing.shares > 0 && (
+                <div style={{ color: colors.text.secondary, fontSize: 13, textAlign: 'center', lineHeight: 1.5 }}>
+                  It could also read what you share, so sharing{removing.names.length ? ` with ${joinNames(removing.names)}` : ''} ends and starts again with a new link. You send that link yourself.
+                </div>
+              )}
+              {removing.follows.length > 0 && (
+                <div style={{ color: colors.text.secondary, fontSize: 13, textAlign: 'center', lineHeight: 1.5 }}>
+                  It still sees the cycle of {joinNames(removing.follows)}, until they share it with you again.
+                </div>
+              )}
+              <Btn onClick={() => removeDevice(close)} disabled={busy} style={{ background: colors.error, opacity: busy ? 0.6 : 1 }}>{busy ? 'Removing…' : 'Remove'}</Btn>
               <Btn kind='ghost' onClick={() => close()} disabled={busy}>Keep it</Btn>
             </>
           )}
@@ -2907,6 +3064,7 @@ function CycleSettings ({ onClose, onSaved, onFlower, scrollTo, onScrolled, them
   const [pendingImport, setPendingImport] = useState(null) // encrypted wrapper awaiting its password
   const [successModal, setSuccessModal] = useState(null) // { title, message } -> export/import result popup
   const [healthBusy, setHealthBusy] = useState(false) // health-export import in flight
+  const [goalAsk, setGoalAsk] = useState(null) // GoalSharingSheet, before pregnancy mode goes on or off
   const [healthMsg, setHealthMsg] = useState(null) // { text, tone } shown INSIDE the health block
   const [appleHealth, setAppleHealth] = useState(false) // iOS: HealthKit usable on this device
   // The advanced/occasional sections collapse independently (collapsed by default).
@@ -2933,6 +3091,14 @@ function CycleSettings ({ onClose, onSaved, onFlower, scrollTo, onScrolled, them
   }, [prefs, scrollTo])
   if (!prefs) return null
   const save = async (patch) => { setPrefs((p) => ({ ...p, ...patch })); await call('prefs:set', patch).catch(() => {}); onSaved && onSaved() }
+  const setGoal = async (patch) => {
+    const on = patch.goal === 'pregnant'
+    if (on !== (prefs.goal === 'pregnant')) {
+      const shares = (await call('share:list').catch(() => [])).filter((s) => !s.revoked)
+      if (shares.length) { setGoalAsk({ patch, on, shares }); return }
+    }
+    await save(patch)
+  }
   const pickFlower = (key) => { save({ flower: key }); onFlower && onFlower(key); haptic('light') }
 
   const inShell = typeof window !== 'undefined' && !!window.ReactNativeWebView
@@ -3078,11 +3244,12 @@ function CycleSettings ({ onClose, onSaved, onFlower, scrollTo, onScrolled, them
       <CollapsibleCard title="What you're tracking for" icon={Target} open={openSection.goal} onToggle={() => toggleSection('goal')}>
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: spacing.sm }}>
           {GOAL_OPTS.map(([k, l]) => (
-            <Chip key={k} active={(prefs.goal || 'track') === k} onClick={() => save({ goal: k })} style={{ width: '100%' }}>{l}</Chip>
+            <Chip key={k} active={(prefs.goal || 'track') === k} onClick={() => setGoal({ goal: k })} style={{ width: '100%' }}>{l}</Chip>
           ))}
         </div>
+        {goalAsk && <GoalSharingSheet ask={goalAsk} onSave={save} onClose={() => setGoalAsk(null)} />}
         {prefs.goal === 'pregnant'
-          ? <PregnancySetup prefs={prefs} save={save} />
+          ? <PregnancySetup prefs={prefs} save={(patch) => (patch.goal ? setGoal(patch) : save(patch))} />
           : <Explainer>{(GOAL_OPTS.find(([k]) => k === (prefs.goal || 'track')) || [])[2]}</Explainer>}
       </CollapsibleCard>
       <CollapsibleCard title='Cycle lengths' icon={CalendarBlank} open={openSection.lengths} onToggle={() => toggleSection('lengths')}>
@@ -3847,9 +4014,9 @@ export default function App () {
     const key = parseInvite(url)
     if (!key) { setNotice('That invite link looks empty or malformed.'); return }
     try {
-      if (isLinkInvite(url)) await call('link:join', { inviteKey: key })
-      else await call('partner:join', { inviteKey: key })
+      const r = await call(isLinkInvite(url) ? 'link:join' : 'partner:join', { inviteKey: key })
       haptic('success'); await boot()
+      if (r?.waiting) setNotice('Their cycle opens once they have PearPetal open too.')
     } catch (e) { setNotice(e?.message || 'Could not open that invite.') }
   }), [boot])
   // A deep link can swap in a fresh WebView while link:join is still running, so

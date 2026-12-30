@@ -4,7 +4,7 @@
 
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { freshPartnerPhase } = require('../src/partnerFresh')
+const { freshPartnerPhase, ownerDate } = require('../src/partnerFresh')
 
 // Noon local time on an ISO date, so the written-on date is unambiguous.
 const at = (iso) => new Date(iso + 'T12:00:00').getTime()
@@ -71,4 +71,15 @@ test('a phase-only share past the predicted period', () => {
   assert.equal(r.phase.dayOfCycle, 33)
   assert.equal(r.phase.phase, 'luteal')
   assert.deepEqual(r.predict, { nextPeriodStart: '2026-10-29' })
+})
+
+test('days are counted by the owner\'s clock when it came along', () => {
+  // Written at 07:30 on the 10th in Sydney (UTC+11), which is still the 9th in UTC.
+  const phase = { phase: 'luteal', dayOfCycle: 20, updatedAt: Date.parse('2026-10-09T20:30:00Z'), tz: 660 }
+  assert.equal(ownerDate(phase.updatedAt, phase), '2026-10-10')
+  assert.equal(freshPartnerPhase(phase, null, ownerDate(Date.parse('2026-10-10T12:59:00Z'), phase)).phase.dayOfCycle, 20)
+  assert.equal(freshPartnerPhase(phase, null, ownerDate(Date.parse('2026-10-10T13:01:00Z'), phase)).phase.dayOfCycle, 21)
+  // Without it, or with nonsense in its place, this phone's own clock counts.
+  const now = Date.now()
+  for (const tz of [undefined, 'x', 9999, 1.5]) assert.equal(ownerDate(now, { tz }), ownerDate(now, null))
 })

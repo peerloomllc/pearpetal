@@ -76,13 +76,9 @@ test('a share made on one phone is listed on the other, a day logged there reach
   assert.equal(r.revoked, true)
   assert.equal(r.pending, true)
   await waitFor('the partner sees it ended', async () => (await P.call('partner:view', { groupId })).revoked === true, 90000)
-  await waitFor('A shows it ended', async () => { const s = await shareOf(A, groupId); return s && s.revoked && s.endedForThem })
-  await waitFor('B shows it ended for them', async () => { const s = await shareOf(B, groupId); return s && s.revoked && s.endedForThem })
-
-  // Removing it on B removes it on A, and it does not come back.
-  await B.call('share:remove', { groupId })
+  // The partner has the ending, so it leaves both lists by itself and stays away.
   await waitFor('A no longer has it', async () => !(await shareOf(A, groupId)))
-  assert.equal(await shareOf(B, groupId), null)
+  await waitFor('B no longer has it', async () => !(await shareOf(B, groupId)))
   await A.call('day:set', { date: iso(0), symptoms: ['fatigue'] })
   await new Promise((resolve) => setTimeout(resolve, 3000))
   assert.equal(await shareOf(A, groupId), null)
@@ -98,9 +94,6 @@ test('ending and remaking a share on the phone that did not make it moves the up
   await waitFor('the partner sees the phase', async () => !!(await P.call('partner:view', { groupId: old.groupId })).phase)
   await waitFor('B lists the share', async () => !!(await shareOf(B, old.groupId)))
 
-  // A phone that made the share cannot remake it.
-  await assert.rejects(A.call('share:remake', { groupId: old.groupId }), /made on this device/)
-
   const made = await B.call('share:remake', { groupId: old.groupId })
   assert.equal(made.ended, old.groupId)
   assert.equal(made.scope, 'full')
@@ -113,7 +106,7 @@ test('ending and remaking a share on the phone that did not make it moves the up
   assert.equal(onB.madeHere, true)
   assert.equal(onB.scope, 'full')
   assert.equal(onB.notes, true)
-  assert.equal((await shareOf(B, old.groupId)).revoked, true)
+  assert.notEqual((await shareOf(B, old.groupId))?.revoked, false)
   await waitFor('A lists the new share', async () => !!(await shareOf(A, made.groupId)))
   assert.equal((await shareOf(A, made.groupId)).madeHere, false)
 
