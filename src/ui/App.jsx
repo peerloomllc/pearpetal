@@ -2322,6 +2322,10 @@ function FlowerPicker ({ value, onPick }) {
 // - a switch that must be flippable WITHOUT opening the section (Reminders,
 // Connect anywhere). It cannot go inside the button: a button nested in a button
 // is invalid, and the click would toggle both.
+// Opens to the height of what is inside. Closed, its contents are hidden from screen
+// readers and the keyboard too.
+const fold = (open) => ({ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gridTemplateRows: open ? '1fr' : '0fr', visibility: open ? 'visible' : 'hidden', transition: 'grid-template-rows 0.35s cubic-bezier(0.4,0,0.2,1), visibility 0.35s' })
+const scrollMotion = () => (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth')
 function CollapsibleCard ({ title, open, onToggle, children, id, icon: Icon, right }) {
   const ref = useRef(null)
   // When a section opens, once the expand has finished, scroll it into view so its
@@ -2329,7 +2333,7 @@ function CollapsibleCard ({ title, open, onToggle, children, id, icon: Icon, rig
   // does the minimum needed; a no-op if it is already fully visible).
   useEffect(() => {
     if (!open || !ref.current) return undefined
-    const t = setTimeout(() => { ref.current && ref.current.scrollIntoView({ block: 'nearest', behavior: 'smooth' }) }, 380)
+    const t = setTimeout(() => { ref.current && ref.current.scrollIntoView({ block: 'nearest', behavior: scrollMotion() }) }, 380)
     return () => clearTimeout(t)
   }, [open])
   return (
@@ -2344,8 +2348,10 @@ function CollapsibleCard ({ title, open, onToggle, children, id, icon: Icon, rig
         </button>
         {right}
       </div>
-      <div style={{ maxHeight: open ? 2500 : 0, overflow: 'hidden', transition: 'max-height 0.35s cubic-bezier(0.4,0,0.2,1)' }}>
-        <div style={{ padding: `0 ${spacing.lg}px ${spacing.lg}px`, display: 'flex', flexDirection: 'column', gap: spacing.md }}>{children}</div>
+      <div style={fold(open)}>
+        <div style={{ overflow: 'hidden' }}>
+          <div style={{ padding: `0 ${spacing.lg}px ${spacing.lg}px`, display: 'flex', flexDirection: 'column', gap: spacing.md }}>{children}</div>
+        </div>
       </div>
     </div>
   )
@@ -3272,7 +3278,7 @@ function CycleSettings ({ onClose, onSaved, onFlower, scrollTo, onScrolled, them
   useEffect(() => {
     if (!prefs || !scrollTo) return
     setOpenSection((s) => ({ ...s, [scrollTo]: true }))
-    const t = setTimeout(() => { document.getElementById(`${scrollTo}-section`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); onScrolled && onScrolled() }, 140)
+    const t = setTimeout(() => { document.getElementById(`${scrollTo}-section`)?.scrollIntoView({ behavior: scrollMotion(), block: 'start' }); onScrolled && onScrolled() }, 140)
     return () => clearTimeout(t)
   }, [prefs, scrollTo])
   const restore = useBackupImport((r) => { haptic('success'); setNotice(importResult(r)); loadPrefs(); onSaved && onSaved() })
@@ -3680,8 +3686,10 @@ function AboutSection ({ title, open, onToggle, children, icon: Icon }) {
         </span>
         <CaretRight size={15} color={colors.text.muted} weight='regular' style={{ flexShrink: 0, transition: 'transform 0.3s', transform: open ? 'rotate(90deg)' : 'rotate(0deg)' }} />
       </button>
-      <div style={{ maxHeight: open ? 640 : 0, overflow: 'hidden', transition: 'max-height 0.35s cubic-bezier(0.4,0,0.2,1)' }}>
-        <div style={{ padding: `0 ${spacing.base}px ${spacing.base}px`, display: 'flex', flexDirection: 'column', gap: spacing.sm }}>{children}</div>
+      <div style={fold(open)}>
+        <div style={{ overflow: 'hidden' }}>
+          <div style={{ padding: `0 ${spacing.base}px ${spacing.base}px`, display: 'flex', flexDirection: 'column', gap: spacing.sm }}>{children}</div>
+        </div>
       </div>
     </div>
   )
