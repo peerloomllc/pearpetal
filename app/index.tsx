@@ -485,7 +485,9 @@ const INVITE_RE = /^(pear:\/\/pearpetal\/(link|join)|https:\/\/peerloomllc\.com\
 // onRenderProcessGone reload into a new one. Trade-off: that return costs a ~1-2s
 // WebView reload, so it is gated on a background long enough to have plausibly
 // been frozen - short app-switches (the share sheet, the document picker, the
-// camera permission dialog) fall under the gate and reload nothing.
+// camera permission dialog) fall under the gate and reload nothing. After a longer
+// time in a picker the page does reload: Android freezes the app behind it too, after
+// about a minute. What was picked then goes to the new page (answerPick).
 // iOS/WKWebView is unaffected (no cached-app freezer). See
 // /home/tim/peerloomllc/WEBVIEW_FREEZE_FIX_PORT.md.
 const { WebViewRecovery } = NativeModules
@@ -621,7 +623,8 @@ export default function Shell () {
   const lockedRef = useRef(false)
   const needsAuthRef = useRef(false)
   const unlockingRef = useRef(false)
-  const activePickersRef = useRef(0)
+  const pageNo = useRef(0) // counts up when the page goes away
+  const latePick = useRef<any>(null) // picked for a page that is gone
   const leftAt = useRef(0)
   const [shellTheme, setShellTheme] = useState('dark') // pre-paint bg; the WebView corrects it via shell:theme
   const webViewLoaded = useRef(false)
@@ -644,9 +647,10 @@ export default function Shell () {
     unlockingRef.current = true
     try { return await promptUnlock(message) } finally { unlockingRef.current = false }
   }
-  const withPicker = async <T,>(fn: () => Promise<T>): Promise<T> => {
-    activePickersRef.current++
-    try { return await fn() } finally { activePickersRef.current-- }
+  const deliverLatePick = () => {
+    if (!latePick.current || !webViewLoaded.current || lockedRef.current) return
+    emitEvent('shell:picked', latePick.current)
+    latePick.current = null
   }
 
   useEffect(() => { _webViewRef = webViewRef })
@@ -813,7 +817,10 @@ export default function Shell () {
       } else if (s === 'active') {
         const bgMs = _backgroundedAt ? Date.now() - _backgroundedAt : 0
         _backgroundedAt = 0
-        if (bgMs >= WEBVIEW_RECOVERY_MIN_BG_MS && activePickersRef.current === 0 && WebViewRecovery?.terminateRenderer) {
+        if (bgMs >= WEBVIEW_RECOVERY_MIN_BG_MS && WebViewRecovery?.terminateRenderer) {
+          pageNo.current++
+          pageNo.current++
+          webViewLoaded.current = false
           WebViewRecovery.terminateRenderer().catch(() => {})
         }
       }
@@ -846,6 +853,7 @@ export default function Shell () {
       emitEvent('deeplink:invite', { url: pendingDeeplink.current })
       pendingDeeplink.current = null
     }
+    deliverLatePick()
   }, [locked])
 
   const reply = (id: number, result: any) =>
@@ -858,10 +866,23 @@ export default function Shell () {
     let msg: any
     try { msg = JSON.parse(e.nativeEvent.data) } catch { return }
     const { id, method, args } = msg
+    // Answers with what a file picker gave. Android gives it just before the app is in
+    // front again, and only then it is known whether the page stays.
+    const page = pageNo.current
+    const answerPick = async (result: any) => {
+      if (Platform.OS === 'android' && AppState.currentState !== 'active') {
+        await new Promise<void>((resolve) => {
+          const sub = AppState.addEventListener('change', (s) => { if (s === 'active') { sub.remove(); resolve() } })
+        })
+      }
+      if (page === pageNo.current) return reply(id, result)
+      latePick.current = { method, filename: args?.filename, result }
+      deliverLatePick()
+    }
     try {
       switch (method) {
         case 'shell:share': {
-          const res = await withPicker(() => Share.share({ message: args?.text ?? '', title: args?.title ?? '' }))
+          const res = await Share.share({ message: args?.text ?? '', title: args?.title ?? '' })
           return reply(id, { ok: res.action !== Share.dismissedAction })
         }
         case 'shell:openUrl': {
@@ -888,17 +909,17 @@ export default function Shell () {
         case 'shell:export': {
           const name = (sanitizeFilename(args?.filename) || 'pearpetal-backup').replace(/\.json$/i, '')
           const contents = String(args?.json ?? '')
-          return reply(id, await withPicker(() => (Platform.OS === 'ios' ? saveBackupIos : saveBackupAndroid)(name, contents)))
+          return answerPick(await (Platform.OS === 'ios' ? saveBackupIos : saveBackupAndroid)(name, contents))
         }
         case 'shell:import': {
-          const res = await withPicker(() => DocumentPicker.getDocumentAsync({ type: 'application/json', copyToCacheDirectory: true }))
-          if (res.canceled || !res.assets?.[0]?.uri) return reply(id, { json: null })
+          const res = await DocumentPicker.getDocumentAsync({ type: 'application/json', copyToCacheDirectory: true })
+          if (res.canceled || !res.assets?.[0]?.uri) return answerPick({ json: null })
           const uri = res.assets[0].uri
           try {
             const info = await FileSystem.getInfoAsync(uri)
-            if (info.exists && info.size > MAX_BACKUP_BYTES) return reply(id, { json: null, tooLarge: true })
+            if (info.exists && info.size > MAX_BACKUP_BYTES) return answerPick({ json: null, tooLarge: true })
             const json = await FileSystem.readAsStringAsync(uri, { encoding: FileSystem.EncodingType.UTF8 })
-            return reply(id, { json })
+            return answerPick({ json })
           } finally {
             FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => {})
           }
@@ -926,8 +947,8 @@ export default function Shell () {
           // Files are the PRIMARY health-import path (DECISIONS.md 2026-07-30):
           // a file the user picked needs no permission, no vendor and no network,
           // so it works on every store and every ROM.
-          const res = await withPicker(() => DocumentPicker.getDocumentAsync({ type: '*/*', copyToCacheDirectory: true }))
-          if (res.canceled || !res.assets?.[0]?.uri) return reply(id, { ok: false, reason: 'cancelled' })
+          const res = await DocumentPicker.getDocumentAsync({ type: '*/*', copyToCacheDirectory: true })
+          if (res.canceled || !res.assets?.[0]?.uri) return answerPick({ ok: false, reason: 'cancelled' })
           const asset = res.assets[0]
           let read: { text?: string, reason?: string }
           try {
@@ -937,10 +958,10 @@ export default function Shell () {
           } finally {
             FileSystem.deleteAsync(asset.uri, { idempotent: true }).catch(() => {})
           }
-          if (read.text == null) return reply(id, { ok: false, reason: read.reason })
+          if (read.text == null) return answerPick({ ok: false, reason: read.reason })
           const out = await callRaw('health:importFile', { text: read.text })
-          if (out?.error) return reply(id, { ok: false, reason: String(out.error) })
-          return reply(id, { name: asset.name || '', ...(out?.result || {}) })
+          if (out?.error) return answerPick({ ok: false, reason: String(out.error) })
+          return answerPick({ name: asset.name || '', ...(out?.result || {}) })
         }
         case 'shell:navState': {
           canBackRef.current = !!args?.canBack
@@ -1070,6 +1091,7 @@ export default function Shell () {
       emitEvent('deeplink:invite', { url: pendingDeeplink.current })
       pendingDeeplink.current = null
     }
+    deliverLatePick()
   }
 
   const covered = locked || away
@@ -1100,6 +1122,7 @@ export default function Shell () {
         // whole view down.
         onRenderProcessGone={(e: any) => {
           console.warn('[webview] render process gone, didCrash=' + e?.nativeEvent?.didCrash + ' -> reload')
+          pageNo.current++
           webViewLoaded.current = false // onLoad re-arms insets + any pending deeplink
           webViewRef.current?.reload()
         }}

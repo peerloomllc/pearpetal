@@ -3209,7 +3209,7 @@ function EraseEverythingCard ({ viewer = false, onBackup, onErased }) {
   )
 }
 
-function CycleSettings ({ onClose, onSaved, onFlower, scrollTo, onScrolled, themePref = 'dark', onTheme, onErased }) {
+function CycleSettings ({ onClose, onSaved, onFlower, scrollTo, onScrolled, themePref = 'dark', onTheme, onErased, picked, onPickedDone }) {
   const [prefs, setPrefs] = useState(null)
   const [exportPw, setExportPw] = useState('') // optional backup password (blank = plaintext)
   const [exportPw2, setExportPw2] = useState('') // typed again
@@ -3241,6 +3241,16 @@ function CycleSettings ({ onClose, onSaved, onFlower, scrollTo, onScrolled, them
     return () => clearTimeout(t)
   }, [prefs, scrollTo])
   const restore = useBackupImport((r) => { haptic('success'); setNotice(importResult(r)); loadPrefs(); onSaved && onSaved() })
+  // The page reloaded while a file picker was open, see answerPick in app/index.tsx.
+  const ready = !!prefs
+  useEffect(() => {
+    if (!picked || !ready) return
+    const { method, filename, result } = picked
+    if (method === 'shell:import') restore.open(result)
+    else if (method === 'shell:health:importFile') applyHealthResult(result)
+    else if (!result.canceled) savedNotice(result, filename.includes('-encrypted-'))
+    onPickedDone()
+  }, [picked, ready])
   if (!prefs) return null
   const save = async (patch) => { setPrefs((p) => ({ ...p, ...patch })); await call('prefs:set', patch).catch(() => {}); onSaved && onSaved() }
   const setGoal = async (patch) => {
@@ -3319,6 +3329,9 @@ function CycleSettings ({ onClose, onSaved, onFlower, scrollTo, onScrolled, them
     } catch { setNotice({ title: 'Could not import', message: 'That import could not be completed.', error: true }) }
     setHealthBusy(false)
   }
+  const savedNotice = (r, pw) => setNotice(r?.ok
+    ? { title: pw ? 'Encrypted backup saved' : 'Backup saved', message: `Your backup was saved${r.folder ? ` to ${r.folder}` : ''} and checked.${pw ? ' Keep its password safe: it cannot be recovered.' : ''}` }
+    : { title: 'Backup not saved', message: 'The file could not be saved there. Your older backups were not changed. Try again, or choose another folder.', error: true })
   const doExport = async () => {
     const pw = exportPw.trim()
     if (exportPw && pw.length < MIN_BACKUP_PASSWORD) { setNotice({ title: 'Password too short', message: `Use ${MIN_BACKUP_PASSWORD} characters or more, or leave it empty to save without a password. Spaces at the start and end do not count.`, error: true }); return }
@@ -3327,21 +3340,18 @@ function CycleSettings ({ onClose, onSaved, onFlower, scrollTo, onScrolled, them
       const data = await call('export:data', pw ? { password: pw } : {})
       const json = JSON.stringify(data, null, 2)
       const filename = `pearpetal-backup-${pw ? 'encrypted-' : ''}${fileStamp()}.json`
-      let where = ''
+      let folder = ''
       if (inShell) {
         const r = await call('shell:export', { filename, json })
         if (r?.canceled) return
-        if (!r?.ok) { setNotice({ title: 'Backup not saved', message: 'The file could not be saved there. Your older backups were not changed. Try again, or choose another folder.', error: true }); return }
-        if (r.folder) where = ` to ${r.folder}`
+        if (!r?.ok) { savedNotice(r); return }
+        folder = r.folder
       } else {
         const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }))
         const a = document.createElement('a'); a.href = url; a.download = filename; a.click(); URL.revokeObjectURL(url)
       }
       setExportPw(''); setExportPw2(''); setShowPw(false)
-      setNotice({
-        title: pw ? 'Encrypted backup saved' : 'Backup saved',
-        message: `Your backup was saved${where} and checked.${pw ? ' Keep its password safe: it cannot be recovered.' : ''}`,
-      })
+      savedNotice({ ok: true, folder }, pw)
       haptic('success')
     } catch (e) { if (!/not unlocked/.test(e?.message)) setNotice({ title: 'Backup not saved', message: 'Something went wrong. Your older backups were not changed. Please try again.', error: true }) }
   }
@@ -3520,7 +3530,7 @@ function useBackupImport (onDone) {
       {error && <Popup title={error.title} text={error.message} error onClose={() => setError(null)} />}
     </>
   )
-  return { pick, ui }
+  return { pick, open, ui }
 }
 
 // Asked when a day, a period or a setting is not the same in the backup and here.
@@ -4139,6 +4149,7 @@ export default function App () {
     if ((mode === 'owner' || mode === 'viewer') && screen !== 'main') return setScreen('main')
   }), [partnerGroup, mode, screen])
   const [settingsAnchor, setSettingsAnchor] = useState(null) // e.g. 'health' -> scroll there on open
+  const [picked, setPicked] = useState(null) // from a file picker that outlived the page
   const [cycleView, setCycleView] = useState(() => { try { return localStorage.getItem('pearpetal:cycleView') === 'calendar' ? 'calendar' : 'dial' } catch { return 'dial' } })
   const setView = (v) => { setCycleView(v); try { localStorage.setItem('pearpetal:cycleView', v) } catch {} }
   // The summary's "Your cycles" row reads its number from HERE, not from
@@ -4260,6 +4271,7 @@ export default function App () {
     if ((await call('cycle:status').catch(() => null))?.hasBase) return openInvite('link:join', key)
     setAskLink(key)
   }), [openInvite])
+  useEffect(() => on('shell:picked', (d) => { setPicked(d); setScreen('settings') }), [])
   // A deep link can swap in a fresh WebView while link:join is still running, so
   // the reply above may never arrive. Re-boot when the worklet reports the pair
   // instead (see pairedReboot.js).
@@ -4305,7 +4317,7 @@ export default function App () {
     else content = <ViewerHome onOpenPartner={setPartnerGroup} onBecomeOwner={async () => { try { await call('cycle:create'); setScreen('main'); setMode('setup') } catch (e) { setNotice(e?.message || 'Could not start tracking.') } }} />
   }
   else if (screen === 'share') content = <Sharing onClose={() => setScreen('main')} onOpenPartner={setPartnerGroup} />
-  else if (screen === 'settings') content = <CycleSettings onClose={() => setScreen('main')} onSaved={refresh} onFlower={setFlower} scrollTo={settingsAnchor} onScrolled={() => setSettingsAnchor(null)} themePref={themePref} onTheme={changeTheme} onErased={setErased} />
+  else if (screen === 'settings') content = <CycleSettings onClose={() => setScreen('main')} onSaved={refresh} onFlower={setFlower} scrollTo={settingsAnchor} onScrolled={() => setSettingsAnchor(null)} themePref={themePref} onTheme={changeTheme} onErased={setErased} picked={picked} onPickedDone={() => setPicked(null)} />
   else if (screen === 'about') content = <AboutScreen onClose={() => setScreen('main')} />
   else if (screen === 'history') content = <CycleHistory onClose={() => setScreen('main')} onEditPeriods={() => { setSettingsAnchor('periods'); setScreen('settings') }} />
   else content = (
