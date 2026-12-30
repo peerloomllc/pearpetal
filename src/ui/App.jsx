@@ -1405,6 +1405,18 @@ function daySummaryText (row) {
   if (row?.notes) bits.push('note')
   return bits.join(' · ')
 }
+// One day in words, for a screen reader.
+function dayWords (iso, { pred, row, today, marks = projectCalendar(pred, iso, iso) }) {
+  const bleeding = !!row && BLEEDING.has(row.flow)
+  const expected = !bleeding && marks.period.has(iso)
+  const day = new Date(iso + 'T00:00:00Z').toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC' })
+  return [
+    day, iso === today && 'today',
+    bleeding ? 'period' : expected ? 'period expected' : marks.fertile.has(iso) && 'fertile',
+    marks.ovulation.has(iso) && 'ovulation estimate',
+    iso <= today && (daySummaryText(row).replaceAll(' · ', ', ') || 'nothing logged'),
+  ].filter(Boolean).join(', ')
+}
 // Marks a day whose note a partner can read (share:notedDates). Next to the date
 // rather than the note, since the lists show no note text.
 function NoteSharedMark () {
@@ -1713,7 +1725,7 @@ function PregnancyView ({ preg, flower, onSettings }) {
   )
 }
 
-function CycleSummary ({ pred, today, flower, onSettings, onConditions, onScrub, selected, onEditPeriod, onInfo, onFlowerTap, onHistory, historyStats }) {
+function CycleSummary ({ pred, today, dayText, flower, onSettings, onConditions, onScrub, selected, onEditPeriod, onInfo, onFlowerTap, onHistory, historyStats }) {
   if (!pred) return null
   const days = pred.daysUntilNextPeriod
   const nextLabel = days <= 0 ? 'expected today' : days === 1 ? 'in 1 day' : `in ${days} days`
@@ -1723,7 +1735,7 @@ function CycleSummary ({ pred, today, flower, onSettings, onConditions, onScrub,
     <div style={{ ...card, paddingTop: TOGGLE_INSET, position: 'relative', display: 'flex', flexDirection: 'column', gap: spacing.md, alignItems: 'stretch' }}>
       <button onClick={() => { haptic('light'); onFlowerTap && onFlowerTap() }} aria-label='Change flower' style={{ position: 'absolute', top: spacing.base, left: spacing.xs, zIndex: 1, background: 'none', border: 'none', padding: 0, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><FlowerThumb flower={flower} size={26} /></button>
       <button onClick={() => { haptic('light'); onInfo && onInfo() }} aria-label='How to read the dial' style={{ position: 'absolute', top: spacing.base, right: spacing.xs, zIndex: 1, background: 'none', border: 'none', padding: 0, color: colors.text.muted, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Info size={20} /></button>
-      <PetalDial pred={pred} today={today} flower={flower} onDayTap={onScrub} selected={selected} hideFertile={pred.birthControl || late > 0} />
+      <PetalDial pred={pred} today={today} flower={flower} onDayTap={onScrub} dayText={dayText} selected={selected} hideFertile={pred.birthControl || late > 0} />
       {!pred.known ? (
         <>
           <div style={{ fontSize: 20, fontWeight: 600, textAlign: 'center' }}>Learning your cycle</div>
@@ -1934,12 +1946,18 @@ function ViewToggle ({ value, onChange }) {
 // projectCalendar; logged bleeding days are period too (the log is authoritative
 // for the past).
 const WEEKDAYS = ['S', 'M', 'T', 'W', 'T', 'F', 'S']
-const CAL_PERIOD_BG = 'rgba(200,56,79,0.38)'
-const CAL_FERTILE_BG = 'rgba(232,133,155,0.20)'
-function LegendSwatch ({ color, ring, label }) {
+// Each kind of day has its own shape, not only its own colour.
+const CAL_MARK = {
+  period: { background: colors.period, border: `2px solid ${colors.period}`, color: colors.onPeriod },
+  expected: { background: colors.periodSoft, border: `2px solid ${colors.period}`, color: colors.text.primary },
+  fertile: { border: `2px dashed ${colors.primary}` },
+}
+const OvulationRing = () => <span style={{ width: 9, height: 9, borderRadius: '50%', border: `2px solid ${colors.accent}` }} />
+const LoggedDot = () => <span style={{ width: 6, height: 6, borderRadius: '50%', background: colors.text.secondary }} />
+function LegendSwatch ({ mark, children, label }) {
   return (
-    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, color: colors.text.muted, fontSize: 12 }}>
-      <span style={{ width: 11, height: 11, borderRadius: 3, background: color || 'transparent', border: ring ? `1.5px solid ${ring}` : 'none', boxSizing: 'border-box' }} />{label}
+    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: colors.text.muted, fontSize: 12 }}>
+      <span style={{ minWidth: mark ? 16 : 0, height: 16, borderRadius: radius.sm, display: 'flex', alignItems: 'center', ...CAL_MARK[mark] }}>{children}</span>{label}
     </span>
   )
 }
@@ -1959,31 +1977,31 @@ function MonthGrid ({ monthIso, pred, daysByIso, selected, today, onPick, swiped
   // outgoing month overlay the incoming one exactly during a transition.
   while (cells.length < 42) cells.push(null)
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 4 }}>
-      {WEEKDAYS.map((w, i) => <div key={i} style={{ textAlign: 'center', fontSize: 12, color: colors.text.muted, paddingBottom: 2 }}>{w}</div>)}
+    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', padding: '4px 2px' }}>
+      {WEEKDAYS.map((w, i) => <div key={i} aria-hidden='true' style={{ textAlign: 'center', fontSize: 12, color: colors.text.muted, paddingBottom: 2 }}>{w}</div>)}
       {cells.map((d, i) => {
-        if (d == null) return <div key={`b${i}`} style={{ minHeight: 42 }} />
+        if (d == null) return <div key={`b${i}`} style={{ minHeight: 46 }} />
         const iso = `${y}-${pad2(m)}-${pad2(d)}`
         const logged = daysByIso[iso]
         const bleeding = logged && BLEEDING.has(logged.flow)
-        const isPeriod = marks.period.has(iso) || bleeding
-        const isFertile = !isPeriod && marks.fertile.has(iso)
+        const mark = bleeding ? 'period' : marks.period.has(iso) ? 'expected' : marks.fertile.has(iso) ? 'fertile' : null
         const isOvul = marks.ovulation.has(iso)
         const isToday = iso === today
         const isSel = iso === selected
         const isFuture = iso > today
-        const bg = isPeriod ? CAL_PERIOD_BG : isFertile ? CAL_FERTILE_BG : 'transparent'
-        const border = isSel ? `2px solid ${colors.primary}` : isToday ? `1px solid ${colors.text.secondary}` : '1px solid transparent'
         return (
-          <button key={iso} onClick={() => { if (swiped.current || isFuture) return; haptic('light'); onPick(iso) }} disabled={isFuture} style={{
-            position: 'relative', minWidth: 0, minHeight: 42, borderRadius: radius.md, background: bg, border, padding: 0,
-            display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 2,
-            color: isFuture ? colors.text.muted : colors.text.primary, opacity: isFuture ? 0.45 : 1, cursor: isFuture ? 'default' : 'pointer',
-          }}>
-            <span style={{ fontSize: 13, fontWeight: isToday || isSel ? 700 : 400 }}>{d}</span>
-            <span style={{ height: 6, display: 'flex', alignItems: 'center', gap: 3 }}>
-              {isOvul && <span style={{ width: 6, height: 6, borderRadius: '50%', border: `1.5px solid ${colors.accent}`, boxSizing: 'border-box' }} />}
-              {logged && !isPeriod && !isOvul && <span style={{ width: 5, height: 5, borderRadius: '50%', background: colors.text.muted }} />}
+          <button key={iso} aria-label={dayWords(iso, { pred, row: logged, today, marks })} aria-pressed={isSel} onClick={() => { if (swiped.current || isFuture) return; haptic('light'); onPick(iso) }} disabled={isFuture} style={{ background: 'none', border: 'none', padding: 2, minWidth: 0, minHeight: 46, display: 'flex', cursor: isFuture ? 'default' : 'pointer' }}>
+            <span style={{
+              flex: 1, alignSelf: 'stretch', borderRadius: radius.lg, border: '2px solid transparent',
+              display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 1,
+              color: isFuture ? colors.text.muted : colors.text.primary, ...CAL_MARK[mark],
+              boxShadow: isSel ? `0 0 0 2px ${colors.surface.card}, 0 0 0 4px ${colors.text.primary}` : 'none',
+            }}>
+              <span style={{ fontSize: 14, lineHeight: '18px', fontWeight: isToday ? 700 : 500, ...(isToday && { background: colors.text.primary, color: colors.surface.card, borderRadius: radius.full, padding: '0 6px' }) }}>{d}</span>
+              <span style={{ height: 9, display: 'flex', alignItems: 'center', gap: 3 }}>
+                {isOvul && <OvulationRing />}
+                {logged && !bleeding && !isOvul && <LoggedDot />}
+              </span>
             </span>
           </button>
         )
@@ -2041,10 +2059,12 @@ function MonthCalendar ({ monthIso, pred, daysByIso, selected, today, onPick, on
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
         <button onClick={() => { haptic('light'); onPrev() }} aria-label='Previous month' style={navBtn}><CaretLeft size={20} /></button>
         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: spacing.sm }}>
-          <div style={{ fontSize: 16, fontWeight: 600 }}>{monthLabel}</div>
+          <div aria-live='polite' style={{ fontSize: 16, fontWeight: 600 }}>{monthLabel}</div>
           {/* Always in layout (reserves height) so the header does not jump; fades in
               only when off the current month. */}
-          <button onClick={() => { haptic('light'); onToday() }} aria-hidden={atToday} style={{ background: colors.surface.input, border: `1px solid ${colors.border}`, borderRadius: radius.full, padding: '2px 12px', fontSize: 12, fontWeight: 500, color: colors.primary, cursor: 'pointer', opacity: atToday ? 0 : 1, pointerEvents: atToday ? 'none' : 'auto', transition: 'opacity 200ms' }}>Today</button>
+          <button onClick={() => { haptic('light'); onToday() }} aria-hidden={atToday} tabIndex={atToday ? -1 : 0} style={{ background: 'none', border: 'none', padding: 0, margin: '-10px 0', cursor: 'pointer', opacity: atToday ? 0 : 1, pointerEvents: atToday ? 'none' : 'auto', transition: 'opacity 200ms' }}>
+            <span style={{ background: colors.surface.input, border: `1px solid ${colors.border}`, borderRadius: radius.full, padding: '3px 12px', fontSize: 12, fontWeight: 500, color: colors.primary }}>Today</span>
+          </button>
         </div>
         <button onClick={() => { haptic('light'); onNext() }} aria-label='Next month' style={navBtn}><CaretRight size={20} /></button>
       </div>
@@ -2052,7 +2072,7 @@ function MonthCalendar ({ monthIso, pred, daysByIso, selected, today, onPick, on
           month's height throughout (both are always 6 rows tall) - no reflow
           mid-slide. overflow hidden clips both to the card, so they slide fully out
           and in like one strip rather than fading through each other in place. */}
-      <div style={{ position: 'relative', overflow: 'hidden' }}>
+      <div style={{ position: 'relative', overflow: 'hidden', margin: `0 -${spacing.lg}px` }}>
         {outgoing && (
           <div key={`out-${outgoing.monthIso}`} aria-hidden='true' style={{ position: 'absolute', top: 0, left: 0, right: 0, pointerEvents: 'none', animation: `${outgoing.dir >= 0 ? 'pearpetal-month-out-l' : 'pearpetal-month-out-r'} ${MONTH_SLIDE_MS}ms ${MONTH_EASE} forwards` }}>
             <MonthGrid monthIso={outgoing.monthIso} {...grid} />
@@ -2063,10 +2083,11 @@ function MonthCalendar ({ monthIso, pred, daysByIso, selected, today, onPick, on
         </div>
       </div>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: `${spacing.xs}px ${spacing.md}px`, justifyContent: 'center', borderTop: `1px solid ${colors.divider}`, paddingTop: spacing.sm }}>
-        <LegendSwatch color={CAL_PERIOD_BG} label='Period' />
-        <LegendSwatch color={CAL_FERTILE_BG} label='Fertile' />
-        <LegendSwatch ring={colors.accent} label='Ovulation' />
-        <LegendSwatch color={colors.text.muted} label='Logged' />
+        <LegendSwatch mark='period' label='Period' />
+        <LegendSwatch mark='expected' label='Expected' />
+        <LegendSwatch mark='fertile' label='Fertile' />
+        <LegendSwatch label='Ovulation'><OvulationRing /></LegendSwatch>
+        <LegendSwatch label='Logged'><LoggedDot /></LegendSwatch>
       </div>
     </div>
   )
@@ -3700,6 +3721,7 @@ function DialInfoSheet ({ onClose }) {
         <>
           <div style={{ fontSize: 16, fontWeight: 600, textAlign: 'center' }}>How to read your flower</div>
           <Line>One lap of the ring is <b>one cycle</b>. The top is <b>day 1</b> - your last period start - and the highlighted marker is <b>today</b>.</Line>
+          <Line>The <b>filled</b> part of the ring is your period, the <b>open</b> part your estimated fertile days.</Line>
           <Line>The flower <b>furls and blooms</b> across the cycle, fullest around <b>ovulation</b>, so a glance tells you roughly where you are.</Line>
           <Line><b>Tap or drag</b> a past day on the ring to open and edit it.</Line>
           <Line>Tap the <b>flower's centre</b> to jump back to today.</Line>
@@ -4349,7 +4371,7 @@ export default function App () {
             <div key={cycleView} style={{ animation: 'pearpetal-fade 220ms ease' }}>
               {cycleView === 'calendar'
                 ? <MonthCalendar monthIso={calMonth} dir={calDir} pred={pred} daysByIso={daysByIso} selected={date} today={todayIso()} onPick={setDate} onPrev={() => goMonth(-1)} onNext={() => goMonth(1)} onToday={goToday} />
-                : <CycleSummary pred={pred} today={todayIso()} flower={flower} onSettings={() => setScreen('settings')} onConditions={() => { setSettingsAnchor('health'); setScreen('settings') }} onScrub={(date) => { if (date <= todayIso()) setDate(date) }} selected={date} onEditPeriod={() => setPeriodSheet(true)} onInfo={() => setDialInfo(true)} onFlowerTap={() => setFlowerSheet(true)} onHistory={() => setScreen('history')} historyStats={history?.stats} />}
+                : <CycleSummary pred={pred} today={todayIso()} dayText={(d) => dayWords(d, { pred, row: daysByIso[d], today: todayIso() })} flower={flower} onSettings={() => setScreen('settings')} onConditions={() => { setSettingsAnchor('health'); setScreen('settings') }} onScrub={(date) => { if (date <= todayIso()) setDate(date) }} selected={date} onEditPeriod={() => setPeriodSheet(true)} onInfo={() => setDialInfo(true)} onFlowerTap={() => setFlowerSheet(true)} onHistory={() => setScreen('history')} historyStats={history?.stats} />}
             </div>
           </div>
         </>

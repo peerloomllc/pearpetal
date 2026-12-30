@@ -34,7 +34,7 @@ function arcPath (r, degA, degB) {
   return `M${x1} ${y1} A ${r} ${r} 0 ${large} 1 ${x2} ${y2}`
 }
 
-export default function PetalDial ({ pred, today, flower = 'rose', onTap, onDayTap, selected, hideFertile = false }) {
+export default function PetalDial ({ pred, today, flower = 'rose', onTap, onDayTap, dayText, selected, hideFertile = false }) {
   const theme = useContext(ThemeContext)
   const known = !!pred?.known
   const cycleLen = known ? (pred.cycleLen || 28) : 28
@@ -80,6 +80,14 @@ export default function PetalDial ({ pred, today, flower = 'rose', onTap, onDayT
     try { e.currentTarget.setPointerCapture(e.pointerId) } catch {}
     fire(e)
   }
+  // Arrow keys, which is also what a screen reader sends to a slider.
+  const onKey = (e) => {
+    const step = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[e.key]
+    if (!step) return
+    e.preventDefault()
+    const day = clamp(selDay + step, 1, dayOfCycle)
+    if (day !== selDay) onDayTap(addDaysIso(today, day - dayOfCycle))
+  }
   const onMove = (e) => { if (dragging.current && onDayTap) fire(e) }
   const endDrag = (e) => { dragging.current = false; try { e.currentTarget.releasePointerCapture(e.pointerId) } catch {} }
 
@@ -122,7 +130,7 @@ export default function PetalDial ({ pred, today, flower = 'rose', onTap, onDayT
 
   return (
     <div style={{ width: '100%', maxWidth: 320, margin: '0 auto' }}>
-      <svg onPointerDown={onDown} onPointerMove={onMove} onPointerUp={endDrag} onPointerCancel={endDrag} viewBox='0 0 320 320' role={interactive ? 'button' : 'img'} aria-label={onDayTap ? 'Tap or drag a day on the ring to log it' : (interactive ? 'Open today' : 'Cycle dial')} style={{ width: '100%', height: 'auto', overflow: 'visible', cursor: interactive ? 'pointer' : 'default', touchAction: onDayTap ? 'none' : 'auto' }}>
+      <svg onPointerDown={onDown} onPointerMove={onMove} onPointerUp={endDrag} onPointerCancel={endDrag} viewBox='0 0 320 320' {...(onDayTap && known ? { role: 'slider', tabIndex: 0, onKeyDown: onKey, 'aria-label': 'Day of your cycle', 'aria-valuemin': 1, 'aria-valuemax': dayOfCycle, 'aria-valuenow': selDay, 'aria-valuetext': `Day ${selDay}, ${dayText(addDaysIso(today, selDay - dayOfCycle))}` } : { role: interactive ? 'button' : 'img', 'aria-label': interactive ? 'Open today' : 'Cycle dial' })} style={{ width: '100%', height: 'auto', overflow: 'visible', cursor: interactive ? 'pointer' : 'default', touchAction: onDayTap ? 'none' : 'auto' }}>
         <defs>
           <radialGradient id='petalGlow' cx='50%' cy='50%' r='50%'>
             <stop offset='0%' stopColor={colors.primary} stopOpacity='0.55' />
@@ -132,8 +140,9 @@ export default function PetalDial ({ pred, today, flower = 'rose', onTap, onDayT
         </defs>
         <circle cx={CX} cy={CY} r={120} fill='url(#petalGlow)' opacity={glow} />
         <circle cx={CX} cy={CY} r={R} fill='none' stroke={colors.track} strokeWidth={10} />
-        {known && <path d={arcPath(R, dayDeg(1), dayDeg(PERIOD_LEN))} fill='none' stroke={colors.flow.medium} strokeWidth={10} strokeLinecap='round' />}
-        {known && !hideFertile && <path d={arcPath(R, dayDeg(ovDay - 5), dayDeg(ovDay + 1))} fill='none' stroke={colors.primary} strokeWidth={10} strokeLinecap='round' opacity={0.9} />}
+        {known && <path d={arcPath(R, dayDeg(1), dayDeg(PERIOD_LEN))} fill='none' stroke={colors.period} strokeWidth={12} strokeLinecap='round' />}
+        {/* Hollow, so it differs from the period without colour too. */}
+        {known && !hideFertile && [[colors.primary, 14], [colors.surface.card, 9]].map(([c, w]) => <path key={w} d={arcPath(R, dayDeg(ovDay - 5), dayDeg(ovDay + 1))} fill='none' stroke={c} strokeWidth={w} strokeLinecap='round' />)}
         <g>
           {ticks.map((d) => {
             const [x1, y1] = polar(R - 6, dayDeg(d)), [x2, y2] = polar(R + 6, dayDeg(d))
