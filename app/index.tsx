@@ -19,6 +19,7 @@ import { Directory, File } from 'expo-file-system'
 import * as Linking from 'expo-linking'
 import * as Haptics from 'expo-haptics'
 import * as LocalAuthentication from 'expo-local-authentication'
+import { getCalendars } from 'expo-localization'
 import * as DocumentPicker from 'expo-document-picker'
 import * as Notifications from 'expo-notifications'
 import AsyncStorage from '@react-native-async-storage/async-storage'
@@ -446,7 +447,7 @@ function buildHtml (jsBundle: string, bg: string, screenshotScene?: number | nul
   // Only these two scripts run, and the page loads nothing from the internet.
   const nonce = uuid.v4()
   const csp = `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; base-uri 'none'; form-action 'none'`
-  return `<!DOCTYPE html><html><head><meta charset="utf-8" /><meta http-equiv="Content-Security-Policy" content="${csp}" /><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" /><style>html,body,#root{height:100%;margin:0;padding:0;background:${bg}}body{-webkit-text-size-adjust:100%;-webkit-tap-highlight-color:transparent;overscroll-behavior:none}</style><script nonce="${nonce}">window.__pearPlatform=${platform};window.__pearDebug=${debug};window.__pearColorScheme=${scheme};${shot}</script></head><body><div id="root"></div><script nonce="${nonce}">${jsBundle}</script></body></html>`
+  return `<!DOCTYPE html><html><head><meta charset="utf-8" /><meta http-equiv="Content-Security-Policy" content="${csp}" /><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" /><style>html,body,#root{height:100%;margin:0;padding:0;background:${bg}}body{-webkit-text-size-adjust:100%;-webkit-tap-highlight-color:transparent;overscroll-behavior:none}</style><script nonce="${nonce}">window.__pearPlatform=${platform};window.__pearDebug=${debug};window.__pearColorScheme=${scheme};window.__pearFirstWeekday=${getCalendars()[0]?.firstWeekday ?? 1};${shot}</script></head><body><div id="root"></div><script nonce="${nonce}">${jsBundle}</script></body></html>`
 }
 async function loadUiHtml (bg: string, screenshotScene?: number | null) {
   const asset = Asset.fromModule(require('../assets/app-ui.bundle'))
