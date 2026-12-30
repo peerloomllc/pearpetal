@@ -1844,7 +1844,10 @@ const methods = {
     if (mood !== undefined) patch.mood = Array.isArray(mood) ? mood.slice(0, 16).map((s) => String(s).slice(0, 40)) : []
     if (notes !== undefined) patch.notes = notes ? String(notes).slice(0, 2000) : ''
     if (bbt !== undefined) patch.bbt = (bbt === null) ? null : (Number.isFinite(bbt) ? bbt : (() => { throw new Error('invalid bbt') })())
-    await privPut(ctx, dayKey(nd.key), { ...base0, ...patch, deleted: false })
+    const val = { ...base0, ...patch, deleted: false }
+    // Entered by hand now, so a later import leaves it alone (healthImport isManual).
+    if (val.sources) val.sources = Object.fromEntries(Object.entries(val.sources).filter(([field]) => !(field in patch)))
+    await privPut(ctx, dayKey(nd.key), val)
     await refreshShares(ctx).catch(() => {}) // keep any partner projections current
     return { ok: true, date: nd.iso }
   },
