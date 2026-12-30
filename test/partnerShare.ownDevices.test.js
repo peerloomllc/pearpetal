@@ -11,7 +11,7 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const createTestnet = require('@hyperswarm/testnet')
-const { startPeer, waitFor } = require('./fixtures/peerProcess')
+const { startPeer, waitFor, linkPhones } = require('./fixtures/peerProcess')
 
 const iso = (msAgo = 0) => new Date(Date.now() - msAgo).toISOString().slice(0, 10)
 const DAY = 86400000
@@ -38,9 +38,7 @@ async function setup (t, names, envFor = () => ({})) {
 // A tracks a cycle and links B to it.
 async function linkPair (A, B) {
   await A.call('cycle:create', {})
-  const inv = await A.call('link:invite')
-  await B.call('link:join', { inviteKey: inv.inviteKey }, 120000)
-  await waitFor('B is linked', async () => (await B.call('cycle:status')).hasBase === true)
+  await linkPhones(A, B)
 }
 
 const shareOf = async (peer, groupId) => (await peer.call('share:list')).find((s) => s.groupId === groupId) || null

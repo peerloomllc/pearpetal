@@ -2,6 +2,24 @@
 
 Append-only, newest on top. Per Constitution §4.
 
+## 2026-12-29 - The other phone asks before it links
+Tier: T3
+Context: linking a phone needed nothing but the code.
+Choice:
+- device-link 0.5.1 with `confirmLink: true`. The phone that shows the code asks
+  "Link this device?" and hands nothing over before the tap on Link. Both phones show
+  the same six digits.
+- **Cancel on the old phone** closes the code and makes a new one. **Cancel on the new
+  phone** only stops that try.
+- **Both phones need this version.** With an older one on either side nothing is
+  linked and the message says which app to update. Phones already linked are not
+  affected.
+- `link:join` waits up to 16 minutes, because a code lasts 15 and a person has to
+  answer.
+- The pop-ups are one component at the top of the app (`LinkConfirm`), since the
+  question can come on any screen. `link:status` gives them back after the page
+  reloads.
+
 ## 2026-12-29 - Partner shares that end, and removing a linked phone
 Tier: T3
 Context: ending a share, removing a linked phone and the four kinds of share each

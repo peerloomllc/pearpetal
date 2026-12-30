@@ -1647,11 +1647,12 @@ const methods = {
 
   // Link THIS (fresh) device to the cycle on another of the owner's devices.
   // Refuses if this device already has its own cycle, to avoid a split identity.
-  'link:join': async ({ inviteKey }, ctx) => {
+  // Resolves once the person tapped Link on the other phone.
+  'link:join': async ({ inviteKey, phoneName }, ctx) => {
     if (typeof inviteKey !== 'string' || !inviteKey.trim()) throw new Error('inviteKey required')
     if (isDeviceLinkEnabled()) {
       if (await ps.exists(ctx)) throw new Error('this device is already tracking a cycle')
-      return ps.linkJoin(ctx, inviteKey.trim())
+      return ps.linkJoin(ctx, inviteKey.trim(), phoneName)
     }
     if (await privateMembership(ctx)) throw new Error('this device is already tracking a cycle')
     const r = await ctx.joinGroup({ inviteKey: inviteKey.trim() })
@@ -1659,6 +1660,11 @@ const methods = {
     await publishDevice(ctx, r.groupId)
     return { groupId: r.groupId, writable: r.writable }
   },
+
+  // The question on the old phone and the number on both (LinkConfirm in App.jsx).
+  'link:answer': async ({ id, yes }, ctx) => ps.linkAnswer(ctx, id, yes === true),
+  'link:cancel': async (_args, ctx) => { await ps.linkCancel(ctx); return { ok: true } },
+  'link:status': async () => ps.linkStatus(),
 
   // --- device roster ------------------------------------------------------
   'device:setLabel': async ({ label }, ctx) => {
