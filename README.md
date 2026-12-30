@@ -49,7 +49,7 @@ When your devices - or you and a partner - are online at the same time, whether 
 All sync traffic is encrypted in transit, and every entry is cryptographically signed by the device that wrote it - so a partner's device can never forge entries in your log.
 
 ### Pairing
-You link your own device, or accept a partner's invite, via a one-time link or QR code. The link encodes the cryptographic address - there is no server involved. When you link a device, your other device asks first and both show the same number. Your phone's own unlock comes before the code, your recovery phrase and a backup. Your other devices tell you when a new one is linked.
+You link your own device, or accept a partner's invite, via a one-time link or QR code. The link encodes the cryptographic address - there is no server involved. The new phone asks before it links. Then your other device asks first and both show the same number. Your phone's own unlock comes before the code, your recovery phrase and a backup. Your other devices tell you when a new one is linked.
 
 ---
 
@@ -84,7 +84,7 @@ PearPetal is for personal tracking. Its predictions are estimates - not medical 
 
 - **Both devices must be online at the same time** to sync in real time - you can always read and edit your own log offline, and changes replicate the next time devices can reach each other.
 - **Background sync depends on the OS** - iOS pauses apps in the background, so sync happens when someone has the app open.
-- **A newly linked second device** may need an app reopen to finish syncing its first edits; moving to a new phone is best done with an encrypted backup export/import.
+- **A newly linked second device** may need an app reopen to finish syncing its first edits; moving to a new phone is best done with an encrypted backup export/import. A phone's own backup or a copy from phone to phone never contains your cycle or your reminders on Android, so link the new phone or import a backup there before you reset the old one.
 - **No web dashboard or desktop client** - PearPetal is mobile-only, because there is no server to back a web view.
 
 ---

@@ -443,8 +443,9 @@ function Onboarding ({ onReady, onViewerReady, onStartSetup }) {
     setBusy(true); setErr('')
     try { const r = await call('link:join', { inviteKey: (typeof raw === 'string' ? raw : code).trim() }); if (r?.cancelled) return; haptic('success'); onReady() } catch (e) { setErr(e.message) } finally { setBusy(false) }
   }
-  const submit = () => (phase === 'link' ? joinDevice() : joinPartner())
-  const onScanned = (txt) => { setScanning(false); (scanMode === 'device' ? joinDevice : joinPartner)(txt) }
+  const [askLink, setAskLink] = useState(null) // the code, while asking before it links
+  const submit = () => (phase === 'link' ? setAskLink(code) : joinPartner())
+  const onScanned = (txt) => { setScanning(false); (scanMode === 'device' ? setAskLink : joinPartner)(txt) }
   // Android Back walks the phases back: partner -> name; name/link -> chooser;
   // chooser -> intro.
   const back = () => {
@@ -542,6 +543,7 @@ function Onboarding ({ onReady, onViewerReady, onStartSetup }) {
       )}
       {err && <div style={{ color: colors.error, textAlign: 'center', fontSize: 14 }}>{err}</div>}
       <ScannerView open={scanning} onClose={() => setScanning(false)} onDecode={onScanned} />
+      {askLink && <AskLink onLink={() => joinDevice(askLink)} onClose={() => setAskLink(null)} />}
     </>,
   )
 }
@@ -2404,6 +2406,15 @@ const SEEDER_WARNING = 'A seeder can never read your cycle log or what you share
 
 // A centred modal: a question with two buttons, a spinner while something runs,
 // or a result with one button. Portaled to <body> so a card's overflow cannot clip it.
+// Asked on the new phone before it links to somebody's log.
+function AskLink ({ onLink, onClose }) {
+  return (
+    <SeederModal title='Link this phone to another device?'
+      text='This phone will share one log with the device that made this link. Only continue if that device is yours.'
+      confirmLabel='Link' onConfirm={() => { onClose(); onLink() }} onClose={onClose} />
+  )
+}
+
 function SeederModal ({ title, text, extra = null, busy = false, confirmLabel, danger = false, onConfirm, onClose, closeLabel = 'Cancel' }) {
   useBackHandler(true, () => { if (!busy && onClose) onClose() })
   return createPortal(
@@ -2817,6 +2828,8 @@ async function nameSelfOnce () {
   } catch {} finally { _namingBusy = false }
 }
 
+// The people in these shares, by name. Somebody without a name is not in `joiners`.
+const partnersOf = (shares) => shares.flatMap((sh) => (sh.joiners?.length ? sh.joiners.map((j) => j.name || 'your partner') : ['your partner']))
 const joinNames = (names) => [...new Set(names)].join(', ').replace(/, ([^,]*)$/, ' and $1')
 // A removed device can read new entries until every device that stays can move the log.
 const stillReads = (label, waitingFor) => (waitingFor?.length
@@ -3127,7 +3140,8 @@ function AppLockCard ({ viewer = false }) {
 // backup file is the only way anything comes back. Two deliberate steps, the
 // destructive one is not the default, and the sheet says plainly what happens to
 // a partner's copy - because it does NOT come back either, and a person deleting
-// their cycle data deserves to know that before rather than after.
+// their cycle data deserves to know that before rather than after. Sharing that was
+// set up on this phone ends first, so the partner's app says so.
 // The moment between erasing and the app restarting itself. It takes the WHOLE
 // screen deliberately: swapping only the card left the Settings page around it
 // still rendering the name, the goal and the cycle lengths that had just been
@@ -3152,17 +3166,51 @@ function ErasedScreen ({ filesGone, viewer }) {
 function EraseEverythingCard ({ viewer = false, onBackup, onErased }) {
   const [open, setOpen] = useState(false)
   const [confirming, setConfirming] = useState(false)
-  const [busy, setBusy] = useState(false)
+  const [busy, setBusy] = useState('')
   const [err, setErr] = useState('')
+  const [unheard, setUnheard] = useState('') // whose phone does not know yet that sharing ended
+  const [kept, setKept] = useState({ devices: [], partners: [], seeder: false, ending: false })
 
-  const erase = async () => {
-    setBusy(true); setErr('')
+  // Where a copy stays, and which sharing ends with this phone.
+  useEffect(() => {
+    if (viewer || !open) return
+    Promise.all(['device:getAll', 'share:list', 'seeder:list'].map((m) => call(m).catch(() => []))).then(([devices, shares, seeders]) => setKept({
+      devices: (devices || []).filter((d) => !d.self).map((d) => (d.named === false ? 'your other device' : d.label)),
+      partners: partnersOf(shares || []),
+      seeder: !!seeders?.length,
+      ending: (shares || []).some((sh) => sh.madeHere !== false && !sh.revoked),
+    }))
+  }, [open, confirming])
+  const stays = [
+    kept.devices.length > 0 && `Your log stays on ${joinNames(kept.devices)}.`,
+    kept.partners.length > 0 && `What already reached ${joinNames(kept.partners)} stays on their phone.`,
+    kept.seeder && 'Your seeder keeps its scrambled copy unless you stop using it first.',
+  ].filter(Boolean)
+
+  // A share made here can only be ended from here, so that comes first. Returns whose
+  // phones do not know it yet after 20 seconds.
+  const endShares = async () => {
+    const mine = async () => ((await call('share:list')) || []).filter((sh) => sh.madeHere !== false)
+    let left = await mine()
+    for (const sh of left) if (!sh.revoked) await call('share:revoke', { groupId: sh.groupId })
+    const until = Date.now() + 20000
+    while ((left = await mine()).length && Date.now() < until) await new Promise((r) => setTimeout(r, 1000))
+    return partnersOf(left)
+  }
+  const erase = async (close, anyway) => {
+    setErr('')
     try {
+      if (!viewer && !anyway) {
+        setBusy('Ending your sharing…')
+        const left = await endShares().catch(() => ['your partner'])
+        if (left.length) { setUnheard(joinNames(left)); return }
+      }
+      setBusy('Erasing…')
       const r = await call('shell:erase', {})
-      if (!r?.ok) { setErr(r?.reason || 'Could not erase everything. Nothing has been changed.'); return }
+      if (!r?.ok) { setErr(r?.reason || 'Could not erase everything. Nothing has been changed.'); close(true); return }
       haptic('success')
       onErased({ ...r, viewer })
-    } catch (e) { setErr(e.message || 'Could not erase everything.') } finally { setBusy(false) }
+    } catch (e) { setErr(e.message || 'Could not erase everything.'); close(true) } finally { setBusy('') }
   }
 
   return (
@@ -3170,29 +3218,48 @@ function EraseEverythingCard ({ viewer = false, onBackup, onErased }) {
       <div style={{ color: colors.text.muted, fontSize: 12, lineHeight: 1.5 }}>
         {viewer
           ? "Deletes what is shared with you, your settings and this phone's identity. To see a partner's cycle again you need a new link from them."
-          : "Deletes your whole cycle log, your settings and this phone's identity. There is no account behind PearPetal and nothing is stored anywhere else, so this cannot be undone and we cannot recover it for you."}
+          : `Deletes your whole cycle log, your settings and this phone's identity from this phone. ${stays.length
+              ? stays.join(' ')
+              : 'There is no account behind PearPetal and nothing is stored anywhere else, so this cannot be undone and we cannot recover it for you.'}`}
       </div>
       {!viewer && <Btn kind='ghost' onClick={onBackup}>Save a backup first</Btn>}
-      <Btn onClick={() => { haptic('light'); setErr(''); setConfirming(true) }} style={{ background: colors.error }}>Erase everything</Btn>
+      <Btn onClick={() => { haptic('light'); setErr(''); setUnheard(''); setConfirming(true) }} style={{ background: colors.error }}>Erase everything</Btn>
       {err && <div style={{ color: colors.warn, fontSize: 13 }}>{err}</div>}
 
       {confirming && (
-        <BottomSheet onClose={() => setConfirming(false)}>
-          {(close) => (
-            <>
-              <div style={{ fontSize: 16, fontWeight: 600, textAlign: 'center' }}>Erase everything?</div>
-              <div style={{ color: colors.text.secondary, fontSize: 13, textAlign: 'center', lineHeight: 1.6 }}>
-                {viewer ? 'Everything shared with you, your settings and your name go from this phone. This cannot be undone. The person who shares with you is not told.' : (
-                  <>
-                    Every day you have logged, every period, your settings and your name go from this phone. Anyone you linked or shared with keeps whatever already reached their phone, and you will not be able to reach it or change it afterwards.
-                    <br /><br />
-                    Without a backup file this cannot be undone by anyone, including us.
-                  </>
-                )}
-              </div>
-              <Btn onClick={async () => { await erase(); close() }} disabled={busy} style={{ background: colors.error, opacity: busy ? 0.6 : 1 }}>{busy ? 'Erasing…' : 'Yes, erase everything'}</Btn>
-              <Btn kind='ghost' onClick={close}>{viewer ? 'Keep it' : 'Keep my data'}</Btn>
-            </>
+        <BottomSheet locked={!!busy} onClose={() => setConfirming(false)}>
+          {(close) => (unheard
+            ? (
+              <>
+                <div style={{ fontSize: 16, fontWeight: 600, textAlign: 'center' }}>Not everyone knows yet</div>
+                <div style={{ color: colors.text.secondary, fontSize: 13, textAlign: 'center', lineHeight: 1.6 }}>
+                  Your sharing has ended, but {unheard} could not be reached. If you erase now, the last thing you shared stays on their screen as if sharing goes on. To pass it on first, keep PearPetal open until they open theirs.
+                </div>
+                <Btn onClick={() => erase(close, true)} disabled={!!busy} style={{ background: colors.error, opacity: busy ? 0.6 : 1 }}>{busy || 'Erase anyway'}</Btn>
+                <Btn kind='ghost' onClick={() => close()} disabled={!!busy}>Not now</Btn>
+              </>
+              )
+            : (
+              <>
+                <div style={{ fontSize: 16, fontWeight: 600, textAlign: 'center' }}>Erase everything?</div>
+                <div style={{ color: colors.text.secondary, fontSize: 13, textAlign: 'center', lineHeight: 1.6 }}>
+                  {viewer ? 'Everything shared with you, your settings and your name go from this phone. This cannot be undone. The person who shares with you is not told.' : (
+                    <>
+                      Every day you have logged, every period, your settings and your name go from this phone.{stays.length > 0 && ` ${stays.join(' ')}`}
+                      {kept.ending && ' Your sharing ends first, which can take a moment.'}
+                      {kept.devices.length === 0 && (
+                        <>
+                          <br /><br />
+                          Without a backup file this cannot be undone by anyone, including us.
+                        </>
+                      )}
+                    </>
+                  )}
+                </div>
+                <Btn onClick={() => erase(close)} disabled={!!busy} style={{ background: colors.error, opacity: busy ? 0.6 : 1 }}>{busy || 'Yes, erase everything'}</Btn>
+                <Btn kind='ghost' onClick={() => close()} disabled={!!busy}>{viewer ? 'Keep it' : 'Keep my data'}</Btn>
+              </>
+              )
           )}
         </BottomSheet>
       )}
@@ -3444,7 +3511,7 @@ function CycleSettings ({ onClose, onSaved, onFlower, scrollTo, onScrolled, them
           look to see what leaves the phone. */}
       <SeederCard />
       <CollapsibleCard title='Backup & restore' icon={Database} open={openSection.data} onToggle={() => toggleSection('data')}>
-        <div style={{ color: colors.text.muted, fontSize: 12 }}>Your phone's own backup (iCloud or Google) does <strong style={{ color: colors.text.secondary, fontWeight: 500 }}>not</strong> include your cycle log. That is deliberate: it keeps your log off servers you do not control. A backup you make here is how you keep a copy, and you choose where it goes.</div>
+        <div style={{ color: colors.text.muted, fontSize: 12 }}>Your phone's own backup (iCloud or Google) does <strong style={{ color: colors.text.secondary, fontWeight: 500 }}>not</strong> include your cycle log. That is deliberate: it keeps your log off servers you do not control. A backup you make here is how you keep a copy, and you choose where it goes. A new phone starts empty: link it under Your devices, or import a backup there, before you reset the old one.</div>
         <input
           type='password'
           value={exportPw}
@@ -4153,16 +4220,23 @@ export default function App () {
   // petal/link|join#<blob> or pear://pearpetal/link|join?...). Route by path -
   // /link adds THIS device to a cycle, /join opens a partner's shared cycle - then
   // re-boot into the right mode. Errors (e.g. already tracking) surface as a notice.
-  useEffect(() => on('deeplink:invite', async ({ url }) => {
-    const key = parseInvite(url)
-    if (!key) { setNotice('That invite link looks empty or malformed.'); return }
+  const [askLink, setAskLink] = useState(null) // the code, while asking before it links
+  const openInvite = useCallback(async (method, inviteKey) => {
     try {
-      const r = await call(isLinkInvite(url) ? 'link:join' : 'partner:join', { inviteKey: key })
+      const r = await call(method, { inviteKey })
       if (r?.cancelled) return
       haptic('success'); await boot()
       if (r?.waiting) setNotice('Their cycle opens once they have PearPetal open too.')
     } catch (e) { setNotice(e?.message || 'Could not open that invite.') }
-  }), [boot])
+  }, [boot])
+  useEffect(() => on('deeplink:invite', async ({ url }) => {
+    const key = parseInvite(url)
+    if (!key) { setNotice('That invite link looks empty or malformed.'); return }
+    if (!isLinkInvite(url)) return openInvite('partner:join', key)
+    // A phone with a log of its own cannot link: link:join says so.
+    if ((await call('cycle:status').catch(() => null))?.hasBase) return openInvite('link:join', key)
+    setAskLink(key)
+  }), [openInvite])
   // A deep link can swap in a fresh WebView while link:join is still running, so
   // the reply above may never arrive. Re-boot when the worklet reports the pair
   // instead (see pairedReboot.js).
@@ -4264,6 +4338,7 @@ export default function App () {
      <BackContext.Provider value={backCtx}>
       <div style={showNav ? { paddingBottom: 'calc(64px + var(--pear-safe-bottom))' } : undefined}>{content}</div>
       <LinkConfirm />
+      {askLink && <AskLink onLink={() => openInvite('link:join', askLink)} onClose={() => setAskLink(null)} />}
       {mode === 'owner' && !erased && <NewDevices onShow={() => { setPartnerGroup(null); setSettingsAnchor('devices'); setScreen('settings') }} />}
       {showNav && <BottomNav active={navActive} onTab={setScreen} tabs={navTabs} />}
       {/* Not over anything else that is open: it waits. */}

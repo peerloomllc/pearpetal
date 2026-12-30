@@ -2,6 +2,23 @@
 
 Append-only, newest on top. Per Constitution §4.
 
+## 2026-12-30 - Phone backups, erasing, and only the app's own page
+Tier: T2
+Context: what a phone backup and a direct move to a new phone take along, and what
+erasing does for the people who were shared with.
+Choice:
+- **Android backups and direct moves leave out everything** (rules from PearCare). An
+  app update does not use these rules, so the reminders stay.
+- **The new phone asks before it links**, for a pasted, scanned or opened link. A phone
+  with a log of its own gets the error it always got.
+- **Erasing ends the sharing that was set up on this phone first** and waits up to 20
+  seconds for the other phone to hear it. If it does not, the person chooses. The text
+  names what stays elsewhere: linked phones, partners, a seeder.
+- **The WebView only shows the app's own page** (from PearNote #116): a policy with a
+  nonce, messages from no other page, web links in the phone's browser.
+Alternatives: letting Android's own copy move the log to a new phone. The keys belong to
+one phone, so linking or a backup file does that.
+
 ## 2026-12-30 - The phone's unlock, and telling the other devices
 Tier: T2
 Context: the app lock should be offered during setup, cover the same things on every
