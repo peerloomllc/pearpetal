@@ -128,7 +128,26 @@ function Btn ({ children, onClick, kind = 'primary', style, disabled }) {
 // Shared bottom-sheet chrome: slides up on open, slides down on dismiss (backdrop
 // tap or the `close` passed to children). children is a render function receiving
 // the animated close, so a sheet's own Cancel/Done buttons animate out too.
-function BottomSheet ({ onClose, children, maxWidth = 460, locked = false, onLocked }) {
+// A window over the app: takes the focus so a screen reader announces it, keeps the
+// Tab key inside, closes on Esc and gives the focus back.
+function useWindowKeys (box, onEsc) {
+  const before = useRef(document.activeElement)
+  const esc = useRef(onEsc); esc.current = onEsc
+  useEffect(() => {
+    if (!box.current.contains(document.activeElement)) box.current.focus({ preventScroll: true })
+    const onKey = (e) => {
+      if (!box.current || [...document.querySelectorAll('[data-popup]')].pop() !== box.current) return
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); esc.current() }
+      if (e.key !== 'Tab') return
+      const all = [...box.current.querySelectorAll('button:not(:disabled), input, textarea, a[href]')]
+      const at = all.indexOf(document.activeElement)
+      if (!all.length || (e.shiftKey ? at <= 0 : at === all.length - 1 || at < 0)) { e.preventDefault(); (e.shiftKey ? all[all.length - 1] : all[0])?.focus() }
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => { window.removeEventListener('keydown', onKey, true); if (before.current?.isConnected && before.current !== document.body) before.current.focus({ preventScroll: true }) }
+  }, [])
+}
+function BottomSheet ({ label, onClose, children, maxWidth = 460, locked = false, onLocked }) {
   const [closing, setClosing] = useState(false)
   const done = useRef(false)
   const lockedRef = useRef(locked)
@@ -145,13 +164,16 @@ function BottomSheet ({ onClose, children, maxWidth = 460, locked = false, onLoc
     timer.current = setTimeout(onClose, 190)
   }, [onClose])
   useBackHandler(true, () => close()) // Android Back animates the sheet closed
+  const box = useRef(null)
+  useWindowKeys(box, () => close())
   // With the keyboard open the page does not get smaller, it moves up, and the
   // top of a tall sheet ends up behind the status bar. Fit the part still shown.
   const [shown, setShown] = useState(null)
   useEffect(() => {
     const vv = window.visualViewport
     if (!vv) return
-    const fit = () => setShown(document.documentElement.clientHeight - vv.height > 100 ? { top: vv.offsetTop, height: vv.height } : null)
+    // Zoomed in, the part shown is smaller too: leave the sheet as it is.
+    const fit = () => { if (vv.scale < 1.01) setShown(document.documentElement.clientHeight - vv.height > 100 ? { top: vv.offsetTop, height: vv.height } : null) }
     vv.addEventListener('resize', fit)
     vv.addEventListener('scroll', fit)
     return () => { vv.removeEventListener('resize', fit); vv.removeEventListener('scroll', fit) }
@@ -159,7 +181,7 @@ function BottomSheet ({ onClose, children, maxWidth = 460, locked = false, onLoc
   useEffect(() => { if (shown) document.activeElement?.scrollIntoView({ block: 'nearest' }) }, [shown?.height])
   return (
     <div onClick={() => close()} style={{ position: 'fixed', left: 0, right: 0, top: shown ? shown.top : 0, height: shown ? shown.height : '100%', zIndex: 60, background: 'rgba(0,0,0,0.55)', display: 'flex', alignItems: 'flex-end', animation: `pearpetal-overlay-${closing ? 'out' : 'in'} 200ms ease forwards` }}>
-      <div onClick={(e) => e.stopPropagation()} style={{ width: '100%', maxWidth, margin: '0 auto', background: colors.surface.card, borderTopLeftRadius: radius.xl, borderTopRightRadius: radius.xl, border: `1px solid ${colors.border}`, padding: spacing.lg, paddingBottom: shown ? spacing.lg : `calc(${spacing.lg}px + var(--pear-safe-bottom))`, maxHeight: 'calc(100% - var(--pear-safe-top))', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: spacing.md, animation: `pearpetal-sheet-${closing ? 'down' : 'up'} ${closing ? 190 : 260}ms cubic-bezier(0.32,0.72,0,1) forwards` }}>
+      <div ref={box} data-popup tabIndex={-1} role='dialog' aria-modal='true' aria-label={label} onClick={(e) => e.stopPropagation()} style={{ outline: 'none', width: '100%', maxWidth, margin: '0 auto', background: colors.surface.card, borderTopLeftRadius: radius.xl, borderTopRightRadius: radius.xl, border: `1px solid ${colors.border}`, padding: spacing.lg, paddingBottom: shown ? spacing.lg : `calc(${spacing.lg}px + var(--pear-safe-bottom))`, maxHeight: 'calc(100% - var(--pear-safe-top))', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: spacing.md, animation: `pearpetal-sheet-${closing ? 'down' : 'up'} ${closing ? 190 : 260}ms cubic-bezier(0.32,0.72,0,1) forwards` }}>
         {children(close)}
       </div>
     </div>
@@ -504,7 +526,7 @@ function Onboarding ({ onReady, onViewerReady, onStartSetup }) {
             style={{ background: colors.surface.input, color: colors.text.primary, border: `1px solid ${colors.edge}`, borderRadius: radius.md, padding: '10px 12px', fontSize: 16, flex: 1, minWidth: 0 }} />
         </div>
         <Btn onClick={saveProfile} disabled={busy} style={{ opacity: busy ? 0.6 : 1 }}>{busy ? 'Starting…' : 'Continue'}</Btn>
-        {err && <div style={{ color: colors.error, textAlign: 'center', fontSize: 14 }}>{err}</div>}
+        {err && <Popup title='That did not work' text={err} error onClose={() => setErr('')} />}
       </>,
     )
   }
@@ -550,7 +572,7 @@ function Onboarding ({ onReady, onViewerReady, onStartSetup }) {
           <Btn kind='ghost' onClick={back} disabled={busy}>Back</Btn>
         </div>
       )}
-      {err && <div style={{ color: colors.error, textAlign: 'center', fontSize: 14 }}>{err}</div>}
+      {err && <Popup title='That did not work' text={err} error onClose={() => setErr('')} />}
       <ScannerView open={scanning} onClose={() => setScanning(false)} onDecode={onScanned} />
       {askLink && <AskLink onLink={() => joinDevice(askLink)} onClose={() => setAskLink(null)} />}
     </>,
@@ -792,7 +814,6 @@ function Sharing ({ onClose, onOpenPartner }) {
       title: 'Turn your notes off?',
       text: 'Nobody has opened this link yet. You get a new link without your notes, and the old one stops working.',
       confirmLabel: 'Make a new link',
-      closeLabel: 'Keep notes on',
       onConfirm: () => { setAsking(null); remake(s.groupId, { notes: false }) },
     })
   }
@@ -825,7 +846,6 @@ function Sharing ({ onClose, onOpenPartner }) {
         ? 'They will see that sharing ended. The phase, dates and days leave their screen the next time their app connects. What already reached their phone cannot be taken back. This cannot be undone.'
         : 'Nobody has opened this link. It stops working and goes from this list.',
       confirmLabel: 'End share',
-      closeLabel: 'Keep sharing',
       onConfirm: () => { setAsking(null); revoke(s.groupId) },
     })
   }
@@ -835,7 +855,6 @@ function Sharing ({ onClose, onOpenPartner }) {
       ? 'It goes from this list for good.'
       : 'It goes by itself once their phone has seen that sharing ended, or after 30 days. Remove it now and they may keep seeing the last update.',
     confirmLabel: 'Remove',
-    closeLabel: 'Keep it',
     onConfirm: () => { setAsking(null); remove(s.groupId) },
   })
   const activeShares = shares.filter((s) => !s.revoked)
@@ -888,16 +907,16 @@ function Sharing ({ onClose, onOpenPartner }) {
             const extras = shareCardExtras(s, (ms) => `${sharedOn(ms)}, ${sharedAt(ms)}`)
             return (
               <div key={s.groupId} style={{ ...card, padding: spacing.md, display: 'flex', flexDirection: 'column', gap: spacing.sm }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: spacing.md }}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: spacing.md }}>
                   {joiners.length
                     ? <Avatar name={named[0] || '?'} size={32} />
                     : <span style={{ width: 32, height: 32, borderRadius: radius.full, background: colors.surface.elevated, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', color: colors.text.muted, flexShrink: 0 }}><ShareNetwork size={16} /></span>}
-                  <div style={{ minWidth: 0, flex: 1 }}>
-                    <div style={{ color: colors.text.primary, fontWeight: 500, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden', wordBreak: 'break-word' }}>{title}</div>
-                    <div style={{ color: colors.text.muted, fontSize: 12, textTransform: 'capitalize', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.scope} · shared {sharedOn(s.createdAt)}</div>
+                  <div style={{ minWidth: 0, flex: '1 1 120px' }}>
+                    <div style={{ color: colors.text.primary, fontWeight: 500, overflowWrap: 'anywhere' }}>{title}</div>
+                    <div style={{ color: colors.text.muted, fontSize: 12, textTransform: 'capitalize', overflowWrap: 'anywhere' }}>{s.scope} · shared {sharedOn(s.createdAt)}</div>
                     {s.madeHere === false && <div style={{ color: colors.text.muted, fontSize: 12 }}>Made on your other phone</div>}
                   </div>
-                  <div style={{ display: 'flex', gap: spacing.xs, flexShrink: 0 }}>
+                  <div style={{ display: 'flex', gap: spacing.xs, flexShrink: 0, marginLeft: 'auto' }}>
                     {s.inviteKey && <IconBtn label='Show QR' onClick={() => setQrFor(s.groupId)} active={on}><QrCode size={18} weight={on ? 'fill' : 'regular'} /></IconBtn>}
                     {s.inviteKey && <IconBtn label='Copy link' onClick={() => copy(shareUrl(s.inviteKey))}><Copy size={18} /></IconBtn>}
                     <IconBtn label='Revoke share' onClick={() => askRevoke(s)} disabled={busyRevoke === s.groupId} color={colors.error}><Trash size={18} /></IconBtn>
@@ -937,22 +956,13 @@ function Sharing ({ onClose, onOpenPartner }) {
       )}
 
       {notesFor && (
-        <BottomSheet onClose={() => setNotesFor(null)}>
-          {(close) => (
-            <>
-              <div style={{ fontSize: 16, fontWeight: 600, textAlign: 'center' }}>Share your notes with them?</div>
-              <div style={{ color: colors.text.secondary, fontSize: 13, textAlign: 'center', lineHeight: 1.5 }}>
-                The notes on your last three weeks of days will be sent, along with any you write from now on. Once a note has reached their phone it is theirs, so switching this off later stops new notes rather than taking back the ones they have.
-              </div>
-              <Btn onClick={async () => { await setNotes(notesFor.groupId, true); close() }}>Share my notes</Btn>
-              <Btn kind='ghost' onClick={close}>Keep them private</Btn>
-            </>
-          )}
-        </BottomSheet>
+        <Popup title='Share your notes with them?'
+          text='The notes on your last three weeks of days will be sent, along with any you write from now on. Once a note has reached their phone it is theirs, so switching this off later stops new notes rather than taking back the ones they have.'
+          confirmLabel='Share my notes' onConfirm={() => { setNotesFor(null); setNotes(notesFor.groupId, true) }} onClose={() => setNotesFor(null)} />
       )}
 
       {notesOffFor && (
-        <BottomSheet onClose={() => setNotesOffFor(null)}>
+        <BottomSheet label='Stop sharing your notes?' onClose={() => setNotesOffFor(null)}>
           {(close) => (
             <>
               <div style={{ fontSize: 16, fontWeight: 600, textAlign: 'center' }}>Stop sharing your notes?</div>
@@ -968,18 +978,9 @@ function Sharing ({ onClose, onOpenPartner }) {
       )}
 
       {remakeFor && (
-        <BottomSheet onClose={() => setRemakeFor(null)}>
-          {(close) => (
-            <>
-              <div style={{ fontSize: 16, fontWeight: 600, textAlign: 'center' }}>Remake this share on this phone?</div>
-              <div style={{ color: colors.text.secondary, fontSize: 13, textAlign: 'center', lineHeight: 1.5 }}>
-                The old share ends for them, and they will need the new link to keep seeing your cycle. The new share has the same settings and this phone sends its updates.
-              </div>
-              <Btn onClick={async () => { await remake(remakeFor.groupId); close() }}>End and remake</Btn>
-              <Btn kind='ghost' onClick={close}>Keep the old share</Btn>
-            </>
-          )}
-        </BottomSheet>
+        <Popup title='Remake this share on this phone?'
+          text='The old share ends for them, and they will need the new link to keep seeing your cycle. The new share has the same settings and this phone sends its updates.'
+          confirmLabel='End and remake' onConfirm={() => { setRemakeFor(null); remake(remakeFor.groupId) }} onClose={() => setRemakeFor(null)} />
       )}
 
       {endedShares.length > 0 && (
@@ -992,7 +993,7 @@ function Sharing ({ onClose, onOpenPartner }) {
               <div key={s.groupId} style={{ ...card, padding: spacing.md, display: 'flex', alignItems: 'center', gap: spacing.md }}>
                 <span style={{ width: 32, height: 32, borderRadius: radius.full, background: colors.surface.elevated, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', color: colors.text.muted, flexShrink: 0 }}><ShareNetwork size={16} /></span>
                 <div style={{ minWidth: 0, flex: 1 }}>
-                  <div style={{ color: colors.text.secondary, fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{who}</div>
+                  <div style={{ color: colors.text.secondary, fontWeight: 500, overflowWrap: 'anywhere' }}>{who}</div>
                   <div style={{ color: colors.text.muted, fontSize: 12 }}>Ended{s.revokedAt ? ` ${sharedOn(s.revokedAt)}` : ''} · no longer updating</div>
                   {s.makerGone
                     ? <div style={{ color: colors.text.muted, fontSize: 12 }}>Made on the phone you removed, so it cannot end on their screen. Ask them to remove it.</div>
@@ -1014,7 +1015,7 @@ function Sharing ({ onClose, onOpenPartner }) {
           <button key={p.groupId} onClick={() => onOpenPartner(p.groupId)} style={{ ...card, padding: spacing.md, textAlign: 'left', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: spacing.sm }}>
             <span style={{ display: 'flex', alignItems: 'center', gap: spacing.md, minWidth: 0 }}>
               <Avatar src={p.ownerAvatar} name={p.ownerName} size={32} />
-              <span style={{ color: colors.text.primary, fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.ownerName ? `${p.ownerName}'s cycle` : "A partner's cycle"}</span>
+              <span style={{ color: colors.text.primary, fontWeight: 500, overflowWrap: 'anywhere' }}>{p.ownerName ? `${p.ownerName}'s cycle` : "A partner's cycle"}</span>
             </span>
             <span style={{ display: 'flex', alignItems: 'center', gap: spacing.xs, color: colors.text.muted, fontSize: 12, flexShrink: 0, textTransform: p.revoked ? 'none' : 'capitalize' }}>{p.revoked ? 'Sharing ended' : (p.scope || '...')}<CaretRight size={14} color={colors.text.muted} weight='regular' /></span>
           </button>
@@ -1022,9 +1023,9 @@ function Sharing ({ onClose, onOpenPartner }) {
         <WaitingJoins />
         <Btn kind='ghost' onClick={() => setJoinOpen(true)}>View a partner's cycle</Btn>
       </div>
-      {err && <div style={{ color: colors.error, textAlign: 'center', fontSize: 14 }}>{err}</div>}
+      {err && <Popup title='That did not work' text={err} error onClose={() => setErr('')} />}
       {joinOpen && <JoinPartnerSheet onClose={() => setJoinOpen(false)} onJoined={(groupId) => { setJoinOpen(false); if (groupId) onOpenPartner(groupId) }} />}
-      {asking && <SeederModal {...asking} danger onClose={() => setAsking(null)} />}
+      {asking && <Popup {...asking} danger onClose={() => setAsking(null)} />}
       {qrFor && (() => { const sh = shares.find((s) => s.groupId === qrFor); return sh ? <ShareQrSheet share={sh} onClose={() => setQrFor(null)} /> : null })()}
     </div>
   )
@@ -1056,7 +1057,7 @@ function WaitingJoins () {
 // a fallback for when a scan is not possible.
 function ShareQrSheet ({ share, onClose }) {
   return (
-    <BottomSheet onClose={onClose}>
+    <BottomSheet label='Share link' onClose={onClose}>
       {(close) => <ShareQrBody share={share} close={close} />}
     </BottomSheet>
   )
@@ -1133,14 +1134,14 @@ function JoinPartnerSheet ({ onClose, onJoined }) {
     } catch (e) { setErr(e.message); setBusy(false) }
   }
   return (
-    <BottomSheet onClose={onClose}>
+    <BottomSheet label="View a partner's cycle" onClose={onClose}>
       {(close) => (
         <>
           <div style={{ fontSize: 16, fontWeight: 600, textAlign: 'center' }}>View a partner's cycle</div>
           <div style={{ color: colors.text.muted, fontSize: 13, textAlign: 'center' }}>Paste the share code your partner gave you. You'll see only what they chose to share.</div>
           <textarea value={code} onChange={(e) => setCode(e.target.value)} placeholder='Paste code' rows={3}
             style={{ background: colors.surface.input, color: colors.text.primary, border: `1px solid ${colors.edge}`, borderRadius: radius.lg, padding: spacing.md, resize: 'none' }} />
-          {err && <div style={{ color: colors.error, fontSize: 13, textAlign: 'center' }}>{err}</div>}
+          {err && <Popup title='That did not work' text={err} error onClose={() => setErr('')} />}
           <div style={{ display: 'flex', gap: spacing.sm }}>
             <Btn onClick={() => join()} disabled={!valid || busy} style={{ flex: 1, opacity: (!valid || busy) ? 0.5 : 1 }}>{busy ? 'Joining…' : 'View cycle'}</Btn>
             <Btn kind='ghost' onClick={() => { setErr(''); setScanning(true) }} style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: spacing.sm }}><QrCode size={18} />Scan QR</Btn>
@@ -1263,10 +1264,11 @@ function PartnerView ({ groupId, onClose, onLeft }) {
   // is re-derived from what this device already stored - their partner does not
   // have to send anything.
   const [askLeave, setAskLeave] = useState(false)
+  const [repairErr, setRepairErr] = useState('')
   const [repairing, setRepairing] = useState(false)
   const repair = async () => {
     setRepairing(true); setErr('')
-    try { await call('partner:repair', { groupId }); await load() } catch (e) { setErr(e.message) } finally { setRepairing(false) }
+    try { await call('partner:repair', { groupId }); await load() } catch (e) { setRepairErr(e.message) } finally { setRepairing(false) }
   }
 
   const phase = data?.phase
@@ -1302,9 +1304,9 @@ function PartnerView ({ groupId, onClose, onLeft }) {
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: spacing.sm, minWidth: 0 }}>
           <Avatar src={data?.ownerAvatar} name={data?.ownerName} size={32} />
-          <div style={{ fontSize: 20, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{data?.ownerName ? `${data.ownerName}'s cycle` : "Partner's cycle"}</div>
+          <div style={{ fontSize: 20, fontWeight: 600, overflowWrap: 'anywhere' }}>{data?.ownerName ? `${data.ownerName}'s cycle` : "Partner's cycle"}</div>
         </div>
-        <Btn kind='ghost' onClick={onClose}>Back</Btn>
+        <Btn kind='ghost' onClick={onClose} style={{ flexShrink: 0 }}>Back</Btn>
       </div>
       {!data && !err && <div style={{ color: colors.text.muted, textAlign: 'center', padding: spacing.lg }}>Waiting for their device to sync...</div>}
       {!data && err && (
@@ -1376,13 +1378,14 @@ function PartnerView ({ groupId, onClose, onLeft }) {
         </div>
       )}
       {askLeave && (
-        <SeederModal danger
+        <Popup danger
           title={data?.revoked ? 'Remove this cycle?' : 'Stop viewing this cycle?'}
           text={emptied ? 'It goes from this phone.' : data?.revoked ? 'The last update you received goes from this phone. You cannot get it back.' : 'It goes from this phone. To see it again you need their link.'}
-          confirmLabel={data?.revoked ? 'Remove' : 'Stop viewing'} closeLabel='Keep it'
+          confirmLabel={data?.revoked ? 'Remove' : 'Stop viewing'}
           onConfirm={() => { setAskLeave(false); leave() }} onClose={() => setAskLeave(false)} />
       )}
-      {err && <div style={{ color: colors.error, textAlign: 'center', fontSize: 14 }}>{err}</div>}
+      {repairErr && <Popup title='That did not work' text={repairErr} error onClose={() => setRepairErr('')} />}
+      {err && !data && <div style={{ color: colors.error, textAlign: 'center', fontSize: 14 }}>{err}</div>}
     </div>
   )
 }
@@ -1452,7 +1455,7 @@ function DaySummaryBar ({ date, row, noteShared, onOpen }) {
       <span style={{ width: 12, height: 12, borderRadius: radius.full, background: row?.flow ? flowColor(row.flow) : colors.track, flexShrink: 0 }} />
       <span style={{ display: 'flex', flexDirection: 'column', gap: 2, flex: 1, minWidth: 0 }}>
         <span style={{ color: colors.text.primary, fontWeight: 500, display: 'flex', alignItems: 'center', gap: spacing.xs }}>{isToday ? 'Today' : fmtDate(date)}{noteShared && <NoteSharedMark />}</span>
-        <span style={{ color: summary ? colors.text.secondary : colors.text.muted, fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+        <span style={{ color: summary ? colors.text.secondary : colors.text.muted, fontSize: 13, overflowWrap: 'anywhere' }}>
           {summary || 'Nothing logged'}
         </span>
       </span>
@@ -1537,7 +1540,7 @@ function DayEditorSheet ({ date, setDate, onSaved, onClose, onEditPeriod }) {
       const mine = lastSave.current.then(() => call('day:set', { date: targetDate, ...patch }))
       lastSave.current = mine.catch(() => {})
       await mine
-      if (mounted.current) { setSaveErr(''); flash() }
+      if (mounted.current) flash()
     } catch (e) {
       if (mounted.current) { if (prev) setRow(prev); setSaveErr(e.message || 'Could not save that.') }
     } finally {
@@ -1600,15 +1603,14 @@ function DayEditorSheet ({ date, setDate, onSaved, onClose, onEditPeriod }) {
     try {
       await call('day:delete', { date })
       haptic('success'); onSaved && onSaved(); close()
-    } catch (e) { setDelErr(e.message || 'Could not remove it.') } finally { setRemoving(false) }
+    } catch (e) { setConfirmDel(false); setDelErr(e.message || 'Could not remove it.') } finally { setRemoving(false) }
   }
 
   return (
     <>
-    <BottomSheet onClose={handleSheetClose} locked={bbt === undefined} onLocked={() => setTempErr(true)}>
+    <BottomSheet label='Log a day' onClose={handleSheetClose} locked={bbt === undefined} onLocked={() => setTempErr(true)}>
       {(close) => (
         <>
-          {saveErr && <div style={{ color: colors.warn, fontSize: 13, textAlign: 'center' }}>{saveErr}</div>}
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm, position: 'sticky', top: -spacing.lg, zIndex: 1, background: colors.surface.card, margin: `-${spacing.lg}px 0 -${spacing.sm}px`, padding: `${spacing.lg}px 0 ${spacing.sm}px` }}>
             <input type='date' aria-label='Day' value={date} max={todayIso()} onChange={(e) => { if (e.target.value) { flushNotes(); saveTemp(); setDate(e.target.value) } }}
               style={{ background: colors.surface.input, color: colors.text.primary, border: `1px solid ${colors.edge}`, borderRadius: radius.md, padding: `6px 10px` }} />
@@ -1667,29 +1669,21 @@ function DayEditorSheet ({ date, setDate, onSaved, onClose, onEditPeriod }) {
                 {onEditPeriod && (
                   <button onClick={() => { haptic('light'); onEditPeriod(); close() }} style={{ background: 'none', border: 'none', color: colors.primary, fontSize: 13, padding: spacing.xs, cursor: 'pointer' }}>Set period dates ›</button>
                 )}
-                {anythingLogged && !confirmDel && (
+                {anythingLogged && (
                   <button onClick={() => { haptic('light'); setDelErr(''); setConfirmDel(true) }} style={{ background: 'none', border: 'none', color: colors.error, fontSize: 13, padding: spacing.xs, cursor: 'pointer' }}>Remove this day</button>
                 )}
               </div>
-              {/* Confirmed in place rather than in a second sheet: the period
-                  hand-off above closes this one first because stacked sheets
-                  misbehave, and a confirm has to keep the day it belongs to on
-                  screen. */}
-              {anythingLogged && confirmDel && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: spacing.sm, borderTop: `1px solid ${colors.divider}`, paddingTop: spacing.md }}>
-                  <div style={{ color: colors.text.secondary, fontSize: 13, textAlign: 'center', lineHeight: 1.5 }}>
-                    {date === todayIso() ? 'Remove everything logged today?' : `Remove everything logged on ${fmtDate(date)}?`} The flow, symptoms, mood, temperature and notes on this day go.{notesShared && row.notes ? ' Your partner could read this note and may keep it.' : ''} A period you logged stays in Your periods. An encrypted old copy stays inside the app on each of your phones until you use Erase everything there, or remove a linked device and then delete the older copy.
-                  </div>
-                  <Btn onClick={() => removeDay(close)} disabled={removing} style={{ background: colors.error, opacity: removing ? 0.6 : 1 }}>{removing ? 'Removing…' : 'Remove'}</Btn>
-                  <Btn kind='ghost' onClick={() => setConfirmDel(false)}>Keep it</Btn>
-                </div>
+              {confirmDel && (
+                <Popup danger busy={removing} title={date === todayIso() ? 'Remove everything logged today?' : `Remove everything logged on ${fmtDate(date)}?`}
+                  text={`The flow, symptoms, mood, temperature and notes on this day go.${notesShared && row.notes ? ' Your partner could read this note and may keep it.' : ''} A period you logged stays in Your periods. An encrypted old copy stays inside the app on each of your phones until you use Erase everything there, or remove a linked device and then delete the older copy.`}
+                  confirmLabel='Remove' onConfirm={() => removeDay(close)} onClose={() => setConfirmDel(false)} />
               )}
-              {delErr && <div style={{ color: colors.warn, fontSize: 13, textAlign: 'center' }}>{delErr}</div>}
             </>
           )}
         </>
       )}
     </BottomSheet>
+    {(saveErr || delErr) && <Popup title={saveErr ? 'Not saved' : 'Not removed'} text={saveErr || delErr} error onClose={() => { setSaveErr(''); setDelErr('') }} />}
     {tempErr && <Popup title='Check the temperature' text={`Enter a number between ${tempNumber(TEMP_MIN, inF)} and ${tempNumber(TEMP_MAX, inF)} °${inF ? 'F' : 'C'}, or leave the field empty. Tap °${inF ? 'F' : 'C'} next to it to change the unit.`} error onClose={() => setTempErr(false)} />}
     </>
   )
@@ -1703,9 +1697,11 @@ function RecentDays ({ days, notedDates, onPick }) {
       {days.map((d) => (
         <button key={d.date} onClick={() => onPick(d.date)} style={{ ...card, padding: spacing.md, display: 'flex', alignItems: 'center', gap: spacing.md, textAlign: 'left' }}>
           <span style={{ width: 12, height: 12, borderRadius: radius.full, background: d.flow ? flowColor(d.flow) : colors.track, flexShrink: 0 }} />
-          <span style={{ color: colors.text.primary, fontWeight: 500, minWidth: 104, whiteSpace: 'nowrap', display: 'flex', alignItems: 'center', gap: spacing.xs }}>{d.date === todayIso() ? 'Today' : fmtDate(d.date)}{notedDates?.has(d.date) && <NoteSharedMark />}</span>
-          <span style={{ color: colors.text.secondary, fontSize: 13, flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-            {[d.flow && FLOW_LABEL[d.flow], ...(d.symptoms || []).map(tagLabel), ...(d.mood || []).map(tagLabel), typeof d.bbt === 'number' && tempLabel(d.bbt)].filter(Boolean).join(' · ') || '-'}
+          <span style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
+            <span style={{ color: colors.text.primary, fontWeight: 500, display: 'flex', alignItems: 'center', gap: spacing.xs }}>{d.date === todayIso() ? 'Today' : fmtDate(d.date)}{notedDates?.has(d.date) && <NoteSharedMark />}</span>
+            <span style={{ color: colors.text.secondary, fontSize: 13, overflowWrap: 'anywhere' }}>
+              {[d.flow && FLOW_LABEL[d.flow], ...(d.symptoms || []).map(tagLabel), ...(d.mood || []).map(tagLabel), typeof d.bbt === 'number' && tempLabel(d.bbt)].filter(Boolean).join(' · ') || '-'}
+            </span>
           </span>
         </button>
       ))}
@@ -1727,7 +1723,7 @@ function ViewerHome ({ onOpenPartner, onBecomeOwner }) {
         <button key={p.groupId} onClick={() => onOpenPartner(p.groupId)} style={{ ...card, padding: spacing.md, textAlign: 'left', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: spacing.sm }}>
           <span style={{ display: 'flex', alignItems: 'center', gap: spacing.md, minWidth: 0 }}>
             <Avatar src={p.ownerAvatar} name={p.ownerName} size={32} />
-            <span style={{ color: colors.text.primary, fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.ownerName ? `${p.ownerName}'s cycle` : "A partner's cycle"}</span>
+            <span style={{ color: colors.text.primary, fontWeight: 500, overflowWrap: 'anywhere' }}>{p.ownerName ? `${p.ownerName}'s cycle` : "A partner's cycle"}</span>
           </span>
           <span style={{ display: 'flex', alignItems: 'center', gap: spacing.xs, color: p.available === false ? colors.error : p.revoked ? colors.text.secondary : colors.text.muted, fontSize: 12, flexShrink: 0, textTransform: (p.available === false || p.revoked) ? 'none' : 'capitalize' }}>{p.available === false ? 'Will not open' : p.revoked ? 'Sharing ended' : (p.scope || '...')}<CaretRight size={14} color={colors.text.muted} weight='regular' /></span>
         </button>
@@ -2122,7 +2118,7 @@ function MonthCalendar ({ monthIso, pred, daysByIso, selected, today, onPick, on
   // Swipe left/right to change month. A tap on a day has near-zero travel, so it
   // never trips the swipe; a real swipe sets `swiped` so the day's click is ignored.
   const touch = useRef(null); const swiped = useRef(false)
-  const onTouchStart = (e) => { const t = e.touches[0]; touch.current = { x: t.clientX, y: t.clientY }; swiped.current = false }
+  const onTouchStart = (e) => { const t = e.touches[0]; touch.current = e.touches.length > 1 || window.visualViewport?.scale > 1.01 ? null : { x: t.clientX, y: t.clientY }; swiped.current = false }
   const onTouchEnd = (e) => {
     if (!touch.current) return
     const t = e.changedTouches[0]; const dx = t.clientX - touch.current.x; const dy = t.clientY - touch.current.y
@@ -2221,7 +2217,7 @@ function ProfileCard () {
           <span style={{ color: colors.text.muted, fontSize: 12 }}>Shown to partners you share with. Otherwise stays on your devices.</span>
         </div>
       </div>
-      {msg && <div style={{ color: colors.error, fontSize: 12 }}>{msg}</div>}
+      {msg && <Popup title='Not saved' text={msg} error onClose={() => setMsg('')} />}
       <input ref={fileRef} type='file' accept='image/*' onChange={onFile} style={{ display: 'none' }} />
     </div>
   )
@@ -2242,7 +2238,7 @@ function GoalSharingSheet ({ ask, onSave, onClose }) {
   }
   const full = ask.shares.some((sh) => sh.scope === 'full')
   return (
-    <BottomSheet locked={busy} onClose={onClose}>
+    <BottomSheet label={ask.on ? 'What about sharing?' : 'Start sharing again?'} locked={busy} onClose={onClose}>
       {(close) => (
         <>
           <div style={{ fontSize: 16, fontWeight: 600, textAlign: 'center' }}>{ask.on ? 'What about sharing?' : 'Start sharing again?'}</div>
@@ -2251,7 +2247,7 @@ function GoalSharingSheet ({ ask, onSave, onClose }) {
               ? 'You share your cycle with someone. In pregnancy mode there is no phase to send. With a pause they see "Paused", not why. Ending takes your cycle off their screen for good.'
               : `Sharing is paused. Start again and they see your phase and dates${full ? ', and the days you logged in the last three weeks' : ''}.`}
           </div>
-          {err && <div style={{ color: colors.error, fontSize: 13, textAlign: 'center' }}>{err}</div>}
+          {err && <Popup title='That did not work' text={err} error onClose={() => setErr('')} />}
           <Btn onClick={() => go(close, false)} disabled={busy}>{ask.on ? 'Pause sharing' : 'Start sharing again'}</Btn>
           <Btn kind='ghost' onClick={() => go(close, true)} disabled={busy} style={{ color: colors.error }}>End sharing</Btn>
           <Btn kind='ghost' onClick={() => close()} disabled={busy}>{ask.on ? 'Cancel' : 'Stay in pregnancy mode'}</Btn>
@@ -2478,35 +2474,12 @@ function ShowNameSwitch ({ valueRef }) {
 
 const SEEDER_WARNING = 'A seeder can never read your cycle log or what you share. Whoever runs it can see when your log grows, which shows roughly when you log, and the internet addresses of your devices when they connect. Pair only with a seeder you run or trust.'
 
-// A centred modal: a question with two buttons, a spinner while something runs,
-// or a result with one button. Portaled to <body> so a card's overflow cannot clip it.
 // Asked on the new phone before it links to somebody's log.
 function AskLink ({ onLink, onClose }) {
   return (
-    <SeederModal title='Link this phone to another device?'
+    <Popup title='Link this phone to another device?'
       text='This phone will share one log with the device that made this link. Only continue if that device is yours.'
       confirmLabel='Link' onConfirm={() => { onClose(); onLink() }} onClose={onClose} />
-  )
-}
-
-function SeederModal ({ title, text, extra = null, busy = false, confirmLabel, danger = false, onConfirm, onClose, closeLabel = 'Cancel' }) {
-  useBackHandler(true, () => { if (!busy && onClose) onClose() })
-  return createPortal(
-    <div data-testid='seeder-modal' style={{ position: 'fixed', inset: 0, zIndex: 80, background: 'rgba(0,0,0,0.55)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: spacing.lg }}>
-      <div style={{ ...card, maxWidth: 400, width: '100%', textAlign: 'center', display: 'flex', flexDirection: 'column', gap: spacing.sm }}>
-        {busy && <span style={{ width: 28, height: 28, margin: '0 auto', borderRadius: '50%', border: `3px solid ${colors.border}`, borderTopColor: colors.primary, animation: 'pearpetal-spin 0.8s linear infinite' }} />}
-        <div style={{ color: colors.text.primary, fontSize: 17, fontWeight: 500 }}>{title}</div>
-        {text && <div style={{ color: colors.text.secondary, fontSize: 14, lineHeight: 1.45 }}>{text}</div>}
-        {!busy && extra}
-        {!busy && (onConfirm || onClose) && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: spacing.sm, marginTop: spacing.sm }}>
-            {onConfirm && <Btn onClick={onConfirm} style={danger ? { background: colors.error } : undefined}>{confirmLabel}</Btn>}
-            {onClose && <Btn kind='ghost' onClick={onClose}>{closeLabel}</Btn>}
-          </div>
-        )}
-      </div>
-    </div>,
-    document.body
   )
 }
 
@@ -2529,7 +2502,7 @@ function LinkConfirm () {
       on('pairingConfirmGone', (d) => setAsk((a) => (a && a.id === d.id ? null : a))),
       on('pairingNumber', (d) => setNumber(d.number)),
       on('paired', (d) => { if (d?.role === 'primary') haptic('success') }),
-      on('pairingFailed', (d) => { if (LINK_FAILED[d?.code]) setInfo({ title: 'Could not link', text: LINK_FAILED[d.code] }) }),
+      on('pairingFailed', (d) => { if (LINK_FAILED[d?.code]) setInfo({ title: 'Could not link', text: LINK_FAILED[d.code], error: true }) }),
     ]
     return () => offs.forEach((off) => off())
   }, [])
@@ -2538,12 +2511,12 @@ function LinkConfirm () {
     setAsk(null)
     const r = await call('link:answer', { id, yes }).catch(() => null)
     if (!yes) setInfo({ title: 'Code closed', text: 'Nothing was shared. Someone else may have seen the code, so it no longer works. You can show a new one under Your devices in Settings.' })
-    else if (!r?.ok) setInfo({ title: 'Could not link', text: 'The other device is no longer waiting. Try again.' })
+    else if (!r?.ok) setInfo({ title: 'Could not link', text: 'The other device is no longer waiting. Try again.', error: true })
   }
   const digits = (n) => <div data-testid='link-number' style={{ color: colors.text.primary, fontSize: 34, fontWeight: 600, letterSpacing: 2, fontVariantNumeric: 'tabular-nums' }}>{n.slice(0, 3)} {n.slice(3)}</div>
-  if (ask) return <SeederModal title='Link this device?' text={`${ask.name || 'Another device'} wants to join your PearPetal. Only tap Link if it shows the same number:`} extra={digits(ask.number)} confirmLabel='Link' onConfirm={() => answer(true)} onClose={() => answer(false)} />
-  if (number) return <SeederModal title='Almost done' text='Check that your other device shows the same number, then tap Link there.' extra={digits(number)} onClose={() => { setNumber(null); call('link:cancel').catch(() => {}) }} />
-  if (info) return <SeederModal {...info} onClose={() => setInfo(null)} closeLabel='OK' />
+  if (ask) return <Popup title='Link this device?' text={`${ask.name || 'Another device'} wants to join your PearPetal. Only tap Link if it shows the same number:`} confirmLabel='Link' onConfirm={() => answer(true)} onClose={() => answer(false)}>{digits(ask.number)}</Popup>
+  if (number) return <Popup title='Almost done' text='Check that your other device shows the same number, then tap Link there.' closeLabel='Cancel' onClose={() => { setNumber(null); call('link:cancel').catch(() => {}) }}>{digits(number)}</Popup>
+  if (info) return <Popup {...info} onClose={() => setInfo(null)} />
   return null
 }
 
@@ -2560,7 +2533,7 @@ function NewDevices ({ onShow }) {
   const seen = () => { call('device:seen', { pubkeys: list.map((d) => d.pubkey) }).catch(() => {}); setList([]) }
   const many = list.length > 1
   return (
-    <SeederModal title={many ? 'New devices linked' : 'New device linked'}
+    <Popup title={many ? 'New devices linked' : 'New device linked'}
       text={`${many ? joinNames(list.map((d) => d.name || 'another device')) : list[0].name || 'Another device'} can now read and change your whole log. If ${many ? 'one of them' : 'it'} is not yours, remove it under Your devices.`}
       confirmLabel='Show my devices' onConfirm={() => { seen(); onShow() }} onClose={seen} closeLabel='OK' />
   )
@@ -2603,14 +2576,14 @@ function SeederCard () {
         : /timed out|did not answer/i.test(m)
           ? 'Could not reach the seeder. Check that its dashboard still shows the code, then try again.'
           : m
-      setModal({ title: 'Could not pair', text: t, onClose: close, closeLabel: 'OK' })
+      setModal({ title: 'Could not pair', text: t, error: true, onClose: close })
     }
     load()
   }
   // The one warning, before any pairing.
   const warnThen = (go) => {
     showNameRef.current = true
-    setModal({ title: 'Before you pair', text: SEEDER_WARNING, extra: <ShowNameSwitch valueRef={showNameRef} />, confirmLabel: 'Pair', onConfirm: () => { close(); go() }, onClose: close })
+    setModal({ title: 'Before you pair', text: SEEDER_WARNING, children: <ShowNameSwitch valueRef={showNameRef} />, confirmLabel: 'Pair', onConfirm: () => { close(); go() }, onClose: close })
   }
   const stop = (seederKey) => setModal({
     title: 'Stop using this seeder?',
@@ -2618,13 +2591,13 @@ function SeederCard () {
     confirmLabel: 'Stop using', danger: true, onClose: close,
     onConfirm: async () => {
       setModal({ busy: true, title: 'Stopping...' })
-      try { await call('seeder:stop', { seederKey }); close(); setMsg('Stopped using this seeder.') } catch (e) { setModal({ title: 'Could not stop', text: String(e?.message ?? e), onClose: close, closeLabel: 'OK' }) }
+      try { await call('seeder:stop', { seederKey }); close(); setMsg('Stopped using this seeder.') } catch (e) { setModal({ title: 'Could not stop', text: String(e?.message ?? e), error: true, onClose: close }) }
       load()
     },
   })
   const setShare = async (groupId, on) => {
     setPending((p) => ({ ...p, [groupId]: on }))
-    try { await call('seeder:share:set', { groupId, on }) } catch (e) { setMsg(String(e?.message ?? e)) }
+    try { await call('seeder:share:set', { groupId, on }) } catch (e) { setModal({ title: 'Could not change this', text: String(e?.message ?? e), error: true, onClose: close }) }
     await load()
     setPending((p) => { const { [groupId]: _, ...rest } = p; return rest })
   }
@@ -2670,7 +2643,7 @@ function SeederCard () {
             return (
               <div key={sh.groupId} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: spacing.md, opacity: p !== undefined ? 0.6 : 1 }}>
                 <span style={{ minWidth: 0, display: 'flex', flexDirection: 'column' }}>
-                  <span style={{ color: colors.text.secondary, fontSize: 14, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{shareTitle(sh)}</span>
+                  <span style={{ color: colors.text.secondary, fontSize: 14, overflowWrap: 'anywhere' }}>{shareTitle(sh)}</span>
                   <span style={{ color: colors.text.muted, fontSize: 12, textTransform: 'capitalize' }}>{shareLine(sh)}</span>
                 </span>
                 <span style={{ display: 'flex', alignItems: 'center', gap: spacing.sm }}>
@@ -2683,7 +2656,7 @@ function SeederCard () {
         </div>
       )}
       <ScannerView open={scanning} onClose={() => setScanning(false)} onDecode={(txt) => { setScanning(false); pair(txt) }} />
-      {modal && <SeederModal {...modal} />}
+      {modal && <Popup {...modal} />}
     </CollapsibleCard>
   )
 }
@@ -2929,7 +2902,7 @@ function DevicesCard ({ show = false }) {
       haptic('success')
       if (r.moved === false) next = { title: 'Almost done', text: `${removing.label} can no longer change your log. ${stillReads(removing.label, r.waitingFor)}` }
       else if (r.renewed?.length) next = { title: 'Send a new link', text: `${joinNames(r.renewed.flatMap((x) => x.names || []).filter(Boolean)) || 'Your partner'} needs a new link to keep seeing your cycle. You find it in Sharing.` }
-    } catch (e) { next = { title: 'Could not remove it', text: e.message } }
+    } catch (e) { next = { title: 'Could not remove it', text: e.message, error: true } }
     setBusy(false); close(true); setDone(next); load()
   }
   const inviteLink = linkUrl(invite)
@@ -2954,7 +2927,7 @@ function DevicesCard ({ show = false }) {
               </>
             ) : (
               <>
-                <span style={{ color: colors.text.primary, fontWeight: 500, flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{d.label}</span>
+                <span style={{ color: colors.text.primary, fontWeight: 500, flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>{d.label}</span>
                 {d.self && <span style={{ color: colors.text.muted, fontSize: 12 }}>this device</span>}
                 {d.self && (
                   <button onClick={() => startEdit(d.label)} aria-label='Rename this device' style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 4, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
@@ -2994,30 +2967,17 @@ function DevicesCard ({ show = false }) {
           {d.label} is removed. {stillReads(d.label, d.waitingFor)}
         </div>
       ))}
-      {done && <SeederModal {...done} onClose={() => setDone(null)} closeLabel='OK' />}
+      {done && <Popup {...done} onClose={() => setDone(null)} />}
       {removing && (
-        <BottomSheet locked={busy} onClose={() => setRemoving(null)}>
-          {(close) => (
+        <Popup danger busy={busy} title={`Remove ${removing.label && removing.label !== 'Device' ? removing.label : 'this device'}?`}
+          text={(
             <>
-              <div style={{ fontSize: 16, fontWeight: 600, textAlign: 'center' }}>Remove {removing.label && removing.label !== 'Device' ? removing.label : 'this device'}?</div>
-              <div style={{ color: colors.text.secondary, fontSize: 13, textAlign: 'center', lineHeight: 1.5 }}>
-                It can no longer read or change your cycle log. It keeps what is already on it. To link it again later, clear PearPetal's data on it first.
-              </div>
-              {removing.shares > 0 && (
-                <div style={{ color: colors.text.secondary, fontSize: 13, textAlign: 'center', lineHeight: 1.5 }}>
-                  It could also read what you share, so sharing{removing.names.length ? ` with ${joinNames(removing.names)}` : ''} ends and starts again with a new link. You send that link yourself.
-                </div>
-              )}
-              {removing.follows.length > 0 && (
-                <div style={{ color: colors.text.secondary, fontSize: 13, textAlign: 'center', lineHeight: 1.5 }}>
-                  It still sees the cycle of {joinNames(removing.follows)}, until they share it with you again.
-                </div>
-              )}
-              <Btn onClick={() => removeDevice(close)} disabled={busy} style={{ background: colors.error, opacity: busy ? 0.6 : 1 }}>{busy ? 'Removing…' : 'Remove'}</Btn>
-              <Btn kind='ghost' onClick={() => close()} disabled={busy}>Keep it</Btn>
+              It can no longer read or change your cycle log. It keeps what is already on it. To link it again later, clear PearPetal's data on it first.
+              {removing.shares > 0 && <><br /><br />It could also read what you share, so sharing{removing.names.length ? ` with ${joinNames(removing.names)}` : ''} ends and starts again with a new link. You send that link yourself.</>}
+              {removing.follows.length > 0 && <><br /><br />It still sees the cycle of {joinNames(removing.follows)}, until they share it with you again.</>}
             </>
           )}
-        </BottomSheet>
+          confirmLabel='Remove' onConfirm={() => removeDevice(() => setRemoving(null))} onClose={() => setRemoving(null)} />
       )}
     </CollapsibleCard>
   )
@@ -3042,7 +3002,7 @@ function PeriodHistory ({ onChanged }) {
     try {
       await call('period:delete', { start: row.start })
       haptic('success'); setConfirm(null); await load(); onChanged && onChanged()
-    } catch (e) { setErr(e.message || 'Could not remove it.') } finally { setBusy(false) }
+    } catch (e) { setConfirm(null); setErr(e.message || 'Could not remove it.') } finally { setBusy(false) }
   }
 
   const span = (row) => {
@@ -3069,7 +3029,7 @@ function PeriodHistory ({ onChanged }) {
       {rows && rows.map((row) => (
         <div key={row.start} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm, padding: `${spacing.sm}px 0`, borderBottom: `1px solid ${colors.divider}` }}>
           <span style={{ minWidth: 0 }}>
-            <span style={{ display: 'block', color: colors.text.primary, fontSize: 14, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{span(row)}</span>
+            <span style={{ display: 'block', color: colors.text.primary, fontSize: 14, overflowWrap: 'anywhere' }}>{span(row)}</span>
             <span style={{ display: 'block', color: colors.text.muted, fontSize: 12 }}>
               {[lengthOf(row), row.inferred ? 'From the days you logged' : ''].filter(Boolean).join(' · ')}
             </span>
@@ -3080,7 +3040,7 @@ function PeriodHistory ({ onChanged }) {
           </span>
         </div>
       ))}
-      {err && <div style={{ color: colors.warn, fontSize: 13 }}>{err}</div>}
+      {err && <Popup title='That did not work' text={err} error onClose={() => setErr('')} />}
       {/* Adding belongs here too. The main screen only offers "Add period" while
           the cycle is still unknown, and the day sheet's route is for the day you
           are looking at, so once a cycle was known there was nowhere to enter an
@@ -3103,18 +3063,9 @@ function PeriodHistory ({ onChanged }) {
         />
       )}
       {confirm && (
-        <BottomSheet onClose={() => setConfirm(null)}>
-          {(close) => (
-            <>
-              <div style={{ fontSize: 16, fontWeight: 600, textAlign: 'center' }}>Remove this period?</div>
-              <div style={{ color: colors.text.secondary, fontSize: 13, textAlign: 'center', lineHeight: 1.5 }}>
-                {span(confirm)}. The bleeding logged on those days is cleared too, so your predictions stop counting this as a cycle. Anything else you noted on them stays.
-              </div>
-              <Btn onClick={async () => { await remove(confirm); close() }} disabled={busy} style={{ background: colors.error, opacity: busy ? 0.6 : 1 }}>{busy ? 'Removing…' : 'Remove'}</Btn>
-              <Btn kind='ghost' onClick={close}>Keep it</Btn>
-            </>
-          )}
-        </BottomSheet>
+        <Popup danger busy={busy} title='Remove this period?'
+          text={`${span(confirm)}. The bleeding logged on those days is cleared too, so your predictions stop counting this as a cycle. Anything else you noted on them stays.`}
+          confirmLabel='Remove' onConfirm={() => remove(confirm)} onClose={() => setConfirm(null)} />
       )}
     </>
   )
@@ -3267,44 +3218,27 @@ function EraseEverythingCard ({ viewer = false, onBackup, onErased }) {
       </div>
       {!viewer && <Btn kind='ghost' onClick={onBackup}>Save a backup first</Btn>}
       <Btn onClick={() => { haptic('light'); setErr(''); setUnheard(''); setConfirming(true) }} style={{ background: colors.error }}>Erase everything</Btn>
-      {err && <div style={{ color: colors.warn, fontSize: 13 }}>{err}</div>}
+      {err && <Popup title='That did not work' text={err} error onClose={() => setErr('')} />}
 
-      {confirming && (
-        <BottomSheet locked={!!busy} onClose={() => setConfirming(false)}>
-          {(close) => (unheard
-            ? (
-              <>
-                <div style={{ fontSize: 16, fontWeight: 600, textAlign: 'center' }}>Not everyone knows yet</div>
-                <div style={{ color: colors.text.secondary, fontSize: 13, textAlign: 'center', lineHeight: 1.6 }}>
-                  Your sharing has ended, but {unheard} could not be reached. If you erase now, the last thing you shared stays on their screen as if sharing goes on. To pass it on first, keep PearPetal open until they open theirs.
-                </div>
-                <Btn onClick={() => erase(close, true)} disabled={!!busy} style={{ background: colors.error, opacity: busy ? 0.6 : 1 }}>{busy || 'Erase anyway'}</Btn>
-                <Btn kind='ghost' onClick={() => close()} disabled={!!busy}>Not now</Btn>
-              </>
-              )
-            : (
-              <>
-                <div style={{ fontSize: 16, fontWeight: 600, textAlign: 'center' }}>Erase everything?</div>
-                <div style={{ color: colors.text.secondary, fontSize: 13, textAlign: 'center', lineHeight: 1.6 }}>
-                  {viewer ? 'Everything shared with you, your settings and your name go from this phone. This cannot be undone. The person who shares with you is not told.' : (
-                    <>
-                      Every day you have logged, every period, your settings and your name go from this phone.{stays.length > 0 && ` ${stays.join(' ')}`}
-                      {kept.ending && ' Your sharing ends first, which can take a moment.'}
-                      {kept.devices.length === 0 && (
-                        <>
-                          <br /><br />
-                          Without a backup file this cannot be undone by anyone, including us.
-                        </>
-                      )}
-                    </>
-                  )}
-                </div>
-                <Btn onClick={() => erase(close)} disabled={!!busy} style={{ background: colors.error, opacity: busy ? 0.6 : 1 }}>{busy || 'Yes, erase everything'}</Btn>
-                <Btn kind='ghost' onClick={() => close()} disabled={!!busy}>{viewer ? 'Keep it' : 'Keep my data'}</Btn>
-              </>
-              )
-          )}
-        </BottomSheet>
+      {confirming && (unheard
+        ? (
+          <Popup danger busy={!!busy} title={busy || 'Not everyone knows yet'}
+            text={`Your sharing has ended, but ${unheard} could not be reached. If you erase now, the last thing you shared stays on their screen as if sharing goes on. To pass it on first, keep PearPetal open until they open theirs.`}
+            confirmLabel='Erase anyway' onConfirm={() => erase(() => setConfirming(false), true)} onClose={() => setConfirming(false)} />
+          )
+        : (
+          <Popup danger busy={!!busy} title={busy || 'Erase everything?'}
+            text={viewer
+              ? 'Everything shared with you, your settings and your name go from this phone. This cannot be undone. The person who shares with you is not told.'
+              : (
+                <>
+                  Every day you have logged, every period, your settings and your name go from this phone.{stays.length > 0 && ` ${stays.join(' ')}`}
+                  {kept.ending && ' Your sharing ends first, which can take a moment.'}
+                  {kept.devices.length === 0 && <><br /><br />Without a backup file this cannot be undone by anyone, including us.</>}
+                </>
+                )}
+            confirmLabel='Erase' onConfirm={() => erase(() => setConfirming(false))} onClose={() => setConfirming(false)} />
+          )
       )}
     </CollapsibleCard>
   )
@@ -3535,7 +3469,7 @@ function CycleSettings ({ onClose, onSaved, onFlower, scrollTo, onScrolled, them
       <CollapsibleCard title='Backup & restore' icon={Database} open={openSection.data} onToggle={() => toggleSection('data')}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: spacing.sm }}>
           <div style={{ color: colors.text.muted, fontSize: 12 }}>Your phone's own backup (iCloud or Google) does <strong style={{ color: colors.text.secondary, fontWeight: 500 }}>not</strong> include your cycle log. That is deliberate: it keeps your log off servers you do not control. A backup you make here is how you keep a copy, and you choose where it goes. A new phone starts empty: link it under Your devices, or import a backup there, before you reset the old one.</div>
-          <PasswordField label='Backup password (optional)' value={exportPw} onChange={setExportPw} show={showPw} onShow={setShowPw} autoComplete='new-password' />
+          <PasswordField label='Password (optional)' value={exportPw} onChange={setExportPw} show={showPw} onShow={setShowPw} autoComplete='new-password' />
           {exportPw && <PasswordField label='Repeat the password' value={exportPw2} onChange={setExportPw2} show={showPw} autoComplete='new-password' />}
           {exportPw && <div style={{ color: colors.text.muted, fontSize: 12 }}>{MIN_BACKUP_PASSWORD} characters or more. A forgotten password cannot be recovered.</div>}
           <div style={{ display: 'flex', gap: spacing.sm }}>
@@ -3663,38 +3597,25 @@ function ImportClash ({ clashes, busy, onSubmit, onClose }) {
 // The one kind of pop-up (DESIGN-RULES.md, 9 and 10): a centered card with a title,
 // centered text and one button, or two of equal size with Cancel on the left. Esc,
 // Back and Cancel do the same, Tab stays inside, and focus returns to where it was.
-function Popup ({ title, text, error, busy = false, confirmLabel, onConfirm, onClose, children }) {
+function Popup ({ title, text, error, busy = false, confirmLabel, danger = false, onConfirm, onClose, closeLabel = onConfirm ? 'Cancel' : 'OK', children }) {
   const box = useRef(null)
-  const close = useRef(null); close.current = () => { if (!busy && onClose) onClose() }
+  const close = () => { if (!busy && onClose) onClose() }
   const id = useId()
-  useBackHandler(true, () => close.current())
-  useEffect(() => {
-    const before = document.activeElement
-    box.current?.focus()
-    const onKey = (e) => {
-      if (!box.current || [...document.querySelectorAll('[data-popup]')].pop() !== box.current) return
-      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close.current() }
-      if (e.key !== 'Tab') return
-      const all = [...box.current.querySelectorAll('button:not(:disabled)')]
-      const at = all.indexOf(document.activeElement)
-      if (!all.length || (e.shiftKey ? at <= 0 : at === all.length - 1 || at < 0)) { e.preventDefault(); (e.shiftKey ? all[all.length - 1] : all[0])?.focus() }
-    }
-    window.addEventListener('keydown', onKey, true)
-    return () => { window.removeEventListener('keydown', onKey, true); if (before?.isConnected && before !== document.body) before.focus() }
-  }, [])
+  useBackHandler(true, close)
+  useWindowKeys(box, close)
   return createPortal(
     <div style={{ position: 'fixed', inset: 0, zIndex: 80, background: 'rgba(0,0,0,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: spacing.lg }}>
       <div ref={box} data-popup tabIndex={-1} role={error ? 'alertdialog' : 'dialog'} aria-modal='true' aria-labelledby={id + 't'} aria-describedby={id + 'd'} style={{ ...card, outline: 'none', maxWidth: 400, width: '100%', maxHeight: '100%', overflowY: 'auto', textAlign: 'center', display: 'flex', flexDirection: 'column', gap: spacing.md }}>
         {busy
           ? <span style={{ width: 28, height: 28, margin: '0 auto', borderRadius: '50%', border: `3px solid ${colors.border}`, borderTopColor: colors.primary, animation: 'pearpetal-spin 0.8s linear infinite' }} />
-          : !onConfirm && (error ? <WarningCircle size={40} weight='fill' color={colors.error} style={{ margin: '0 auto' }} /> : <CheckCircle size={40} weight='fill' color={colors.success} style={{ margin: '0 auto' }} />)}
+          : !onConfirm && !children && (error ? <WarningCircle size={40} weight='fill' color={colors.error} style={{ margin: '0 auto' }} /> : <CheckCircle size={40} weight='fill' color={colors.success} style={{ margin: '0 auto' }} />)}
         <div id={id + 't'} style={{ color: colors.text.primary, fontSize: 18, fontWeight: 600 }}>{title}</div>
         {text && <div id={id + 'd'} style={{ color: colors.text.secondary, fontSize: 14, lineHeight: 1.5 }}>{text}</div>}
         {children}
         {onClose && (
           <div style={{ display: 'flex', gap: spacing.sm }}>
-            <Btn kind={onConfirm ? 'ghost' : 'primary'} disabled={busy} onClick={() => close.current()} style={{ flex: 1, minHeight: 44 }}>{onConfirm ? 'Cancel' : 'OK'}</Btn>
-            {onConfirm && <Btn disabled={busy} onClick={onConfirm} style={{ flex: 1, minHeight: 44 }}>{confirmLabel}</Btn>}
+            <Btn kind={onConfirm ? 'ghost' : 'primary'} disabled={busy} onClick={close} style={{ flex: 1 }}>{closeLabel}</Btn>
+            {onConfirm && <Btn disabled={busy} onClick={onConfirm} style={{ flex: 1, ...(danger && { background: colors.error }) }}>{confirmLabel}</Btn>}
           </div>
         )}
       </div>
@@ -3730,9 +3651,9 @@ function ImportPasswordSheet ({ busy, onSubmit, onClose }) {
   const [show, setShow] = useState(false)
   const go = () => { if (pw && !busy) onSubmit(pw) }
   return (
-    <BottomSheet onClose={onClose} locked={busy}>
+    <BottomSheet label='Encrypted backup' onClose={onClose} locked={busy}>
       {(close) => (
-        <div onKeyDown={(e) => { if (e.key === 'Escape') close() }} style={{ display: 'flex', flexDirection: 'column', gap: spacing.md }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: spacing.md }}>
           <div style={{ fontSize: 16, fontWeight: 600, textAlign: 'center' }}>Encrypted backup</div>
           <div style={{ color: colors.text.secondary, fontSize: 14, textAlign: 'center' }}>Enter the password this backup was saved with.</div>
           <PasswordField label='Backup password' value={pw} onChange={setPw} show={show} onShow={setShow} onEnter={go} autoFocus autoComplete='off' />
@@ -3776,7 +3697,7 @@ function AboutLink ({ onClick, children, primary }) {
 // choosing a flower is not buried in Settings. Same picker widget as Settings.
 function FlowerPickerSheet ({ value, onPick, onClose }) {
   return (
-    <BottomSheet onClose={onClose}>
+    <BottomSheet label='Your flower' onClose={onClose}>
       {(close) => (
         <>
           <div style={{ fontSize: 16, fontWeight: 600, textAlign: 'center' }}>Your flower</div>
@@ -3795,7 +3716,7 @@ function FlowerPickerSheet ({ value, onPick, onClose }) {
 function DialInfoSheet ({ onClose }) {
   const Line = ({ children }) => <div style={{ color: colors.text.secondary, fontSize: 14, lineHeight: 1.5 }}>{children}</div>
   return (
-    <BottomSheet onClose={onClose}>
+    <BottomSheet label='How to read your flower' onClose={onClose}>
       {(close) => (
         <>
           <div style={{ fontSize: 16, fontWeight: 600, textAlign: 'center' }}>How to read your flower</div>
@@ -3828,7 +3749,7 @@ function PeriodSheet ({ defaultStart, editing, onClose, onSaved }) {
   const movedStart = !!editing && start !== editing.start
   const field = { background: colors.surface.input, color: colors.text.primary, border: `1px solid ${colors.edge}`, borderRadius: radius.md, padding: `8px 10px`, fontSize: 16 }
   return (
-    <BottomSheet onClose={onClose}>
+    <BottomSheet label='Period dates' onClose={onClose}>
       {(close) => {
         const save = async () => {
           if (!start) { setErr('Pick a start date.'); return }
@@ -3856,7 +3777,7 @@ function PeriodSheet ({ defaultStart, editing, onClose, onSaved }) {
                 Moving the start date re-logs this period on the new dates. Days inside it go back to a medium flow, so any amounts you set by hand will need setting again.
               </div>
             )}
-            {err && <div style={{ color: colors.warn, fontSize: 13, textAlign: 'center' }}>{err}</div>}
+            {err && <Popup title='Not saved' text={err} error onClose={() => setErr('')} />}
             <Btn onClick={save} disabled={busy} style={{ opacity: busy ? 0.6 : 1 }}>{busy ? 'Saving…' : 'Save'}</Btn>
             <Btn kind='ghost' onClick={close}>Cancel</Btn>
           </>
@@ -3900,7 +3821,7 @@ function DonationSheet ({ detected = false, onClose }) {
   const secLabel = { color: colors.text.secondary, fontSize: 13, fontWeight: 500, margin: `${spacing.lg}px 0 ${spacing.sm}px`, textAlign: 'center' }
   const body = { color: colors.text.secondary, fontSize: 14, lineHeight: 1.6 }
   return (
-    <BottomSheet onClose={onClose}>
+    <BottomSheet label='Donate Bitcoin' onClose={onClose}>
       {(close) => (
         <div style={{ maxHeight: '78vh', overflowY: 'auto' }}>
           <div style={{ fontSize: 18, fontWeight: 600, color: colors.text.primary, marginBottom: spacing.xs, textAlign: 'center', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: spacing.sm }}>
@@ -4362,12 +4283,12 @@ export default function App () {
       const r = await call(method, { inviteKey })
       if (r?.cancelled) return
       haptic('success'); await boot()
-      if (r?.waiting) setNotice('Their cycle opens once they have PearPetal open too.')
-    } catch (e) { setNotice(e?.message || 'Could not open that invite.') }
+      if (r?.waiting) setNotice({ title: 'Invite accepted', text: 'Their cycle opens once they have PearPetal open too.' })
+    } catch (e) { setNotice({ title: 'Could not open the invite', text: e?.message, error: true }) }
   }, [boot])
   useEffect(() => on('deeplink:invite', async ({ url }) => {
     const key = parseInvite(url)
-    if (!key) { setNotice('That invite link looks empty or malformed.'); return }
+    if (!key) { setNotice({ title: 'Could not open the invite', text: 'That invite link looks empty or malformed.', error: true }); return }
     if (!isLinkInvite(url)) return openInvite('partner:join', key)
     // A phone with a log of its own cannot link: link:join says so.
     if ((await call('cycle:status').catch(() => null))?.hasBase) return openInvite('link:join', key)
@@ -4378,7 +4299,6 @@ export default function App () {
   // the reply above may never arrive. Re-boot when the worklet reports the pair
   // instead (see pairedReboot.js).
   useEffect(() => on('paired', (data) => { if (rebootAfterPaired(mode, data)) boot() }), [mode, boot])
-  useEffect(() => { if (!notice) return undefined; const t = setTimeout(() => setNotice(''), 5000); return () => clearTimeout(t) }, [notice])
 
   // Two-week donation nudge: once the owner is set up, check the device-local due
   // flag once and show the modal a single time ever (mark shown as soon as it
@@ -4416,7 +4336,7 @@ export default function App () {
   else if (mode === 'viewer') {
     if (screen === 'settings') content = <ViewerSettings themePref={themePref} onTheme={changeTheme} onErased={setErased} />
     else if (screen === 'about') content = <AboutScreen onClose={() => setScreen('main')} />
-    else content = <ViewerHome onOpenPartner={setPartnerGroup} onBecomeOwner={async () => { try { await call('cycle:create'); setScreen('main'); setMode('setup') } catch (e) { setNotice(e?.message || 'Could not start tracking.') } }} />
+    else content = <ViewerHome onOpenPartner={setPartnerGroup} onBecomeOwner={async () => { try { await call('cycle:create'); setScreen('main'); setMode('setup') } catch (e) { setNotice({ title: 'Could not start tracking', text: e?.message, error: true }) } }} />
   }
   else if (screen === 'share') content = <Sharing onClose={() => setScreen('main')} onOpenPartner={setPartnerGroup} />
   else if (screen === 'settings') content = <CycleSettings onClose={() => setScreen('main')} onSaved={refresh} onFlower={setFlower} scrollTo={settingsAnchor} onScrolled={() => setSettingsAnchor(null)} themePref={themePref} onTheme={changeTheme} onErased={setErased} picked={picked} onPickedDone={() => setPicked(null)} />
@@ -4488,11 +4408,7 @@ export default function App () {
         onClose={() => { setDaySheet(false); if (dayToPeriod.current) { dayToPeriod.current = false; setPeriodSheet(true) } }} />}
       {dialInfo && <DialInfoSheet onClose={() => setDialInfo(false)} />}
       {flowerSheet && <FlowerPickerSheet value={flower} onPick={(key) => { setFlower(key); call('prefs:set', { flower: key }).catch(() => {}); haptic('light') }} onClose={() => setFlowerSheet(false)} />}
-      {notice && (
-        <div onClick={() => setNotice('')} style={{ position: 'fixed', left: 12, right: 12, bottom: `calc(16px + 64px + var(--pear-safe-bottom))`, zIndex: 50, background: colors.surface.card, border: `1px solid ${colors.border}`, borderRadius: radius.lg, padding: spacing.md, color: colors.text.primary, fontSize: 13, boxShadow: '0 6px 24px rgba(0,0,0,0.4)' }}>
-          {notice}
-        </div>
-      )}
+      {notice && <Popup {...notice} onClose={() => setNotice(null)} />}
      </BackContext.Provider>
     </ThemeContext.Provider>
   )
