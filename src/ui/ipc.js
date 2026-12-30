@@ -66,7 +66,7 @@ const SLOW_CALL_TIMEOUT_MS = 200_000
 // Not bounded at all: these hand off to a system share sheet, document picker or
 // permission dialog and only come back when the person finishes with it, which
 // can be minutes. A timeout here would fail a flow that is working fine.
-const UNBOUNDED_CALLS = new Set(['shell:export', 'shell:import', 'shell:health:importFile', 'shell:health:importApple'])
+const UNBOUNDED_CALLS = new Set(['shell:lock:set', 'shell:export', 'shell:import', 'shell:health:importFile', 'shell:health:importApple'])
 // Waits for a tap on the other phone, see LINK_TIMEOUT_MS in app/index.tsx.
 const LINK_TIMEOUT_MS = 17 * 60_000
 const timeoutFor = (method) =>
@@ -139,6 +139,7 @@ const mockMethods = {
     return { groupId: mock.base.groupId, inviteKey: mock.base.inviteKey, created: true }
   },
   'link:invite': async () => { if (!mock.base) throw new Error('start tracking first'); return { inviteKey: mock.base.inviteKey } },
+  'link:status': async () => ({ confirm: null, number: null, codeOpen: !!mock.base }),
   'link:join': async ({ inviteKey }) => {
     if (!inviteKey) throw new Error('inviteKey required')
     if (mock.base) throw new Error('this device is already tracking a cycle')
@@ -149,6 +150,8 @@ const mockMethods = {
   'device:publish': async () => ({ published: true }),
   'device:getAll': async () => [...mock.devices.values()],
   'device:unfinished': async () => [],
+  'device:new': async () => [],
+  'recovery:available': async () => ({ available: false }),
   'privateLog:status': async () => ({ state: 'encrypted' }),
   'privateLog:deleteOldCopy': async () => ({ deleted: true }),
   'day:set': async ({ date, flow, symptoms, mood, notes, bbt }) => {

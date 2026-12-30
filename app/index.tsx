@@ -207,6 +207,24 @@ async function syncNotifications (opts: { request?: boolean } = {}): Promise<{ e
   return { enabled: true, granted: true, scheduled }
 }
 
+// A phone was linked to this person's log (src/deviceNotice.js). The app shows its own
+// pop-up, so this is only for when it runs in the background, and it never asks for
+// permission.
+const DEVICES_CHANNEL = 'devices'
+async function notifyLinked (name: string | null) {
+  if (AppState.currentState === 'active') return
+  try {
+    if ((await Notifications.getPermissionsAsync()).status !== 'granted') return
+    if (Platform.OS === 'android') {
+      await Notifications.setNotificationChannelAsync(DEVICES_CHANNEL, { name: 'Your devices', importance: Notifications.AndroidImportance.HIGH })
+    }
+    await Notifications.scheduleNotificationAsync({
+      content: { title: 'New device linked', body: `${name || 'Another device'} was linked to your PearPetal. If it is not yours, open PearPetal and remove it.` },
+      trigger: Platform.OS === 'android' ? { channelId: DEVICES_CHANNEL } : null,
+    })
+  } catch {}
+}
+
 function startWorklet (): Promise<string | null> {
   if (_startPromise) return _startPromise
   _startPromise = (async () => {
@@ -231,7 +249,10 @@ function startWorklet (): Promise<string | null> {
         try {
           const msg = JSON.parse(line)
           if (msg.id != null && _pending.has(msg.id)) { _pending.get(msg.id)!(msg); _pending.delete(msg.id) }
-          else if (msg.event) emitEvent(msg.event, msg.data)
+          else if (msg.event) {
+            emitEvent(msg.event, msg.data)
+            if (msg.event === 'deviceLinked') notifyLinked(msg.data?.name ?? null)
+          }
         } catch {}
       }
     })
@@ -272,6 +293,16 @@ function startWorklet (): Promise<string | null> {
   return _startPromise
 }
 export async function ensureBackendStarted () { await startWorklet() }
+
+// A locked app should not show the cycle on the lock screen either. The person can
+// switch Discreet off again.
+async function makeRemindersDiscreet () {
+  const prefs = (await callRaw('notifications:get'))?.result
+  if (!prefs || prefs.discreet) return
+  await callRaw('notifications:set', { discreet: true })
+  await syncNotifications({ request: false }).catch(() => {})
+  emitEvent('notifications:changed')
+}
 
 // The app's own copy of an exported backup, written only for the share sheet.
 // Deleted when the sheet closes, at launch and on erase.
@@ -399,10 +430,10 @@ async function canAuthenticate (): Promise<boolean> {
 // Returns the RESULT, not a boolean. A refusal has a reason - cancelled, no
 // hardware, locked out after too many tries - and the person tapping the toggle
 // is owed it. Swallowing it into `false` is what made the toggle look broken.
-async function promptUnlock (): Promise<{ ok: boolean, why: string }> {
+async function promptUnlock (promptMessage = 'Unlock PearPetal'): Promise<{ ok: boolean, why: string }> {
   try {
     const r: any = await LocalAuthentication.authenticateAsync({
-      promptMessage: 'Unlock PearPetal',
+      promptMessage,
       cancelLabel: 'Cancel',
       // false = the phone's passcode is offered when a face or finger fails,
       // which is what keeps this from ever being a permanent lockout.
@@ -410,6 +441,14 @@ async function promptUnlock (): Promise<{ ok: boolean, why: string }> {
     })
     return { ok: !!r?.success, why: String(r?.error || r?.warning || '') }
   } catch (e: any) { return { ok: false, why: String(e?.message || e || 'unknown') } }
+}
+
+// The phone's own unlock comes before these, with the app lock on or off. Asked here,
+// once for every screen.
+const ASK_FIRST: Record<string, string> = {
+  'link:invite': 'Show the code for your other device',
+  'recovery:getPhrase': 'Show your recovery phrase',
+  'export:data': 'Save a backup',
 }
 
 // How long the shell will wait for the engine before it gives up and shows the
@@ -449,22 +488,27 @@ function BootSplash ({ theme }: { theme: string }) {
   )
 }
 
-// What covers the app while it is locked. Deliberately says nothing about the
-// person's cycle: it is also what the app-switcher screenshots.
-function LockCover ({ theme, onUnlock, busy }: { theme: string, onUnlock: () => void, busy: boolean }) {
+// What covers the app while it is locked, and while it is not in front. Deliberately
+// says nothing about the person's cycle: it is also what the app-switcher screenshots.
+// Without the lock a touch takes it away, in case the app is in front again and the
+// phone did not say so.
+function LockCover ({ theme, locked, onUnlock, onTouch, busy }: { theme: string, locked: boolean, onUnlock: () => void, onTouch: () => void, busy: boolean }) {
   const fg = theme === 'light' ? '#5c4650' : '#f6eef0'
   const muted = theme === 'light' ? '#8a7480' : '#c6b8bd'
   return (
-    <View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: bgFor(theme), alignItems: 'center', justifyContent: 'center', padding: 32 }}>
+    <View accessibilityViewIsModal onTouchStart={locked ? undefined : onTouch} style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: bgFor(theme), alignItems: 'center', justifyContent: 'center', padding: 32 }}>
       <Text style={{ color: fg, fontSize: 24, fontWeight: '600', letterSpacing: 0.3 }}>PearPetal</Text>
-      <Text style={{ color: muted, fontSize: 14, marginTop: 10, textAlign: 'center' }}>Locked</Text>
-      <Pressable
-        onPress={onUnlock}
-        disabled={busy}
-        style={{ marginTop: 28, paddingVertical: 12, paddingHorizontal: 28, borderRadius: 14, backgroundColor: '#f2789f', opacity: busy ? 0.6 : 1 }}
-      >
-        <Text style={{ color: '#2a1119', fontSize: 15, fontWeight: '600' }}>{busy ? 'Unlocking…' : 'Unlock'}</Text>
-      </Pressable>
+      {locked && <Text style={{ color: muted, fontSize: 14, marginTop: 10, textAlign: 'center' }}>Locked</Text>}
+      {locked && (
+        <Pressable
+          accessibilityRole='button'
+          onPress={onUnlock}
+          disabled={busy}
+          style={{ marginTop: 28, paddingVertical: 12, paddingHorizontal: 28, borderRadius: 14, backgroundColor: '#f2789f', opacity: busy ? 0.6 : 1 }}
+        >
+          <Text style={{ color: '#2a1119', fontSize: 15, fontWeight: '600' }}>{busy ? 'Unlocking…' : 'Unlock'}</Text>
+        </Pressable>
+      )}
     </View>
   )
 }
@@ -479,6 +523,7 @@ export default function Shell () {
   // Both start unknown/false so an app with the lock off is never delayed by it.
   const [lockOn, setLockOn] = useState(false)
   const [locked, setLocked] = useState(false)
+  const [away, setAway] = useState(false) // iPhone: not in front, so covered, lock or no lock
   const [unlocking, setUnlocking] = useState(false)
   const lockOnRef = useRef(false)
   const lockedRef = useRef(false)
@@ -493,6 +538,20 @@ export default function Shell () {
   const insets = useSafeAreaInsets()
 
   const setLockedState = (v: boolean) => { lockedRef.current = v; setLocked(v) }
+  // Until the person has unlocked, the page itself is hidden too, also for screen
+  // readers and keyboards.
+  const hidePage = () => {
+    webViewRef.current?.injectJavaScript(`document.documentElement.style.visibility='${needsAuthRef.current ? 'hidden' : ''}'; true;`)
+  }
+  const setNeedsAuth = (v: boolean) => { needsAuthRef.current = v; hidePage() }
+  // The phone's unlock, before something that hands over the log. A phone without a
+  // screen lock has nothing to ask.
+  const confirmPerson = async (message: string): Promise<{ ok: boolean, why: string }> => {
+    if (!(await canAuthenticate())) return { ok: true, why: '' }
+    if (unlockingRef.current) return { ok: false, why: '' }
+    unlockingRef.current = true
+    try { return await promptUnlock(message) } finally { unlockingRef.current = false }
+  }
   const withPicker = async <T,>(fn: () => Promise<T>): Promise<T> => {
     activePickersRef.current++
     try { return await fn() } finally { activePickersRef.current-- }
@@ -515,11 +574,11 @@ export default function Shell () {
       }
       if (cancelled) return
       setLockOn(true); lockOnRef.current = true
-      needsAuthRef.current = true; setLockedState(true)
+      setNeedsAuth(true); setLockedState(true)
       unlockingRef.current = true; setUnlocking(true)
       try {
         const r = await promptUnlock()
-        if (!cancelled && r.ok) { needsAuthRef.current = false; setLockedState(false) }
+        if (!cancelled && r.ok) { setNeedsAuth(false); setLockedState(false) }
       } finally {
         unlockingRef.current = false
         if (!cancelled) setUnlocking(false)
@@ -538,10 +597,10 @@ export default function Shell () {
       if (!(await canAuthenticate())) {
         await AsyncStorage.setItem(LOCK_KEY, '0').catch(() => {})
         setLockOn(false); lockOnRef.current = false
-        needsAuthRef.current = false; setLockedState(false)
+        setNeedsAuth(false); setLockedState(false)
         return
       }
-      if ((await promptUnlock()).ok) { needsAuthRef.current = false; setLockedState(false) }
+      if ((await promptUnlock()).ok) { setNeedsAuth(false); setLockedState(false) }
     } finally { unlockingRef.current = false; setUnlocking(false) }
   }
 
@@ -631,6 +690,8 @@ export default function Shell () {
         _awayAt = 0
         if (_initDone) callRaw('app:foreground', { bgMs, platform: Platform.OS }).catch(() => {})
       }
+      // On Android the switcher has no picture (plugins/with-android-no-recents-picture.js).
+      if (Platform.OS === 'ios') setAway(s !== 'active')
       // App lock, both platforms. The cover goes up the INSTANT the app stops
       // being frontmost, not on the way back, because the screenshot the OS takes
       // for the app switcher is taken right about here - waiting would put the
@@ -646,7 +707,7 @@ export default function Shell () {
           // the person putting the phone down. Drop the cover only if already
           // authenticated; otherwise keep LockCover up until they unlock.
           if (awayMs >= LOCK_GRACE_MS) {
-            needsAuthRef.current = true
+            setNeedsAuth(true)
             tryUnlock()
           } else if (!needsAuthRef.current) {
             setLockedState(false)
@@ -880,7 +941,7 @@ export default function Shell () {
             // Our own shell preferences: the theme and the app lock.
             try { await AsyncStorage.clear() } catch {}
             lockOnRef.current = false; setLockOn(false)
-            needsAuthRef.current = false; setLockedState(false)
+            setNeedsAuth(false); setLockedState(false)
           }
           reply(id, { ok: erased, filesGone, reason: w?.error || null })
           if (erased) {
@@ -919,11 +980,15 @@ export default function Shell () {
             if (!r.ok) {
               return reply(id, { enabled: lockOnRef.current, available: true, reason: 'refused', why: r.why })
             }
+          } else if (lockOnRef.current) {
+            const r = await confirmPerson('Turn off the app lock')
+            if (!r.ok) return reply(id, { enabled: true, available: true, reason: 'refused', why: r.why })
           }
           await AsyncStorage.setItem(LOCK_KEY, want ? '1' : '0').catch(() => {})
           lockOnRef.current = want
           setLockOn(want)
-          if (!want) { needsAuthRef.current = false; setLockedState(false); leftAt.current = 0 }
+          if (!want) { setNeedsAuth(false); setLockedState(false); leftAt.current = 0 }
+          else await makeRemindersDiscreet()
           return reply(id, { enabled: want, available: true })
         }
         case 'shell:theme': {
@@ -935,6 +1000,7 @@ export default function Shell () {
           return reply(id, { ok: true })
         }
         default: {
+          if (ASK_FIRST[method] && !(await confirmPerson(ASK_FIRST[method])).ok) return replyError(id, 'not unlocked')
           const wm = await callRaw(method, method === 'link:join' ? { ...args, phoneName: deviceModel() } : args)
           if (wm && wm.error != null) return replyError(id, wm.error)
           return reply(id, wm ? wm.result : null)
@@ -948,21 +1014,25 @@ export default function Shell () {
   const onLoad = () => {
     webViewLoaded.current = true
     injectInsets()
+    if (needsAuthRef.current) hidePage()
     if (pendingDeeplink.current && !lockedRef.current) {
       emitEvent('deeplink:invite', { url: pendingDeeplink.current })
       pendingDeeplink.current = null
     }
   }
 
+  const covered = locked || away
+  const cover = covered && <LockCover theme={shellTheme} locked={locked} onUnlock={tryUnlock} onTouch={() => setAway(false)} busy={unlocking} />
   if (!html) return (
     <View style={{ flex: 1 }}>
       <BootSplash theme={shellTheme} />
-      {locked && <LockCover theme={shellTheme} onUnlock={tryUnlock} busy={unlocking} />}
+      {cover}
     </View>
   )
   return (
     <View style={{ flex: 1 }}>
       <StatusBar barStyle={shellTheme === 'light' ? 'dark-content' : 'light-content'} translucent backgroundColor='transparent' />
+      <View style={{ flex: 1 }} pointerEvents={covered ? 'none' : 'auto'} importantForAccessibility={covered ? 'no-hide-descendants' : 'auto'} accessibilityElementsHidden={covered}>
       <WebView
         key={webViewGen}
         ref={webViewRef}
@@ -1011,10 +1081,11 @@ export default function Shell () {
         mediaCapturePermissionGrantType='grant'
         onPermissionRequest={(ev: any) => { try { ev?.grant?.(ev.resources) } catch {} }}
       />
+      </View>
       {/* Last in the tree, so it is on top of the WebView. The WebView stays
           mounted underneath: unmounting it would reboot the whole UI on every
           unlock and lose whatever screen the person was on. */}
-      {locked && <LockCover theme={shellTheme} onUnlock={tryUnlock} busy={unlocking} />}
+      {cover}
     </View>
   )
 }

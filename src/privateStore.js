@@ -23,7 +23,8 @@
 
 const b4a = require('b4a')
 const { signValue } = require('@peerloom/core/records')
-const { getDeviceLink, currentDeviceLink, setPhoneName, makeKeystore, republishOnce } = require('./deviceLink')
+const { getDeviceLink, currentDeviceLink, setPhoneName, noteName, makeKeystore, republishOnce } = require('./deviceLink')
+const deviceNotice = require('./deviceNotice')
 
 function pubkeyHex (ctx) { return b4a.toString(ctx.identity.publicKey, 'hex') }
 
@@ -94,11 +95,15 @@ async function linkJoin (ctx, inviteKey, phoneName) {
   const link = parsePairUrl(inviteKey)
   if (!link.topic || !link.handshake || !link.identity) throw new Error('invalid pair link')
   setPhoneName(phoneName)
+  if (phoneName) await noteName(ctx.localDb, phoneName)
+  await deviceNotice.joining(ctx.localDb)
   try {
     await dl.consumePairLink(link)
+    await deviceNotice.joined(ctx.localDb)
   } catch (e) {
+    await deviceNotice.notJoined(ctx.localDb)
     if (e && e.code === 'stopped') return { cancelled: true }
-    if (/expired/.test(e?.message)) throw new Error('That code ran out. Your other device shows a new one under Your devices.')
+    if (/expired/.test(e?.message)) throw new Error('That code ran out. Show a new one on your other device, under Your devices.')
     throw e
   } finally {
     ctx.emit('pairingNumber', { number: null })
@@ -122,11 +127,11 @@ async function linkCancel (ctx) {
 }
 
 // What LinkConfirm shows when the page was loaded again: the open question (old
-// phone) or the number (new phone).
+// phone) or the number (new phone). codeOpen: a code made here still works.
 function linkStatus () {
   const dl = currentDeviceLink()
-  const { confirm = null, number = null } = dl ? dl.getPairingStatus() : {}
-  return { confirm, number }
+  const { confirm = null, number = null, role = null } = dl ? dl.getPairingStatus() : {}
+  return { confirm, number, codeOpen: role === 'primary' }
 }
 
 // --- reads / writes --------------------------------------------------------
@@ -192,6 +197,12 @@ async function deviceStatus (ctx) {
   }
   return { removed: !!(await ctx.localDb.get(EVER_WRITABLE).catch(() => null)) }
 }
+
+// Linked devices the person has not been told about yet (src/deviceNotice.js).
+async function newDevices (ctx) {
+  return (await deviceNotice.newDevices(await getDeviceLink(ctx), ctx.localDb)).map((d) => ({ pubkey: d.writerKey, name: d.nickname || null }))
+}
+async function devicesSeen (ctx, pubkeys) { await deviceNotice.seen(await getDeviceLink(ctx), ctx.localDb, pubkeys) }
 
 async function setDeviceLabel (ctx, label) {
   const dl = await getDeviceLink(ctx)
@@ -288,6 +299,8 @@ module.exports = {
   readRow,
   createReadStream,
   listDevices,
+  newDevices,
+  devicesSeen,
   setDeviceLabel,
   getRecoveryPhrase,
   putProfile,
