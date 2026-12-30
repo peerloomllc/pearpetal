@@ -144,26 +144,20 @@ test('two cycles is not enough to call anyone regular', async (t) => {
   assert.equal(stats.variation, null)
 })
 
-test('a long cycle: the screen reports hers, and says what the dial predicts from', async (t) => {
-  // The case the "averages match" test above MISSED, because 28 sits inside the
-  // clamp. projectionFromRows caps the cycle length to 21..45 before predicting,
-  // so a 57-day median made the summary row read "Usually 45 days" beside a
-  // history screen reading 57 - the two surfaces disagreeing about her own
-  // cycles, which is the one thing this method exists to prevent. Both numbers
-  // are true; they mean different things, and the screen now says so.
+test('a long cycle: the screen and the prediction use the same length', async (t) => {
   const A = driver()
   t.after(async () => { try { await A.engine.close() } catch {} cleanup() })
   await seed(A.call, ['2026-04-01', '2026-05-28']) // 57 days apart
   const { stats } = await A.call('cycle:history', {})
   const pred = await A.call('cycle:prediction', {})
 
-  assert.equal(stats.medianLength, 57, 'her cycles really did run that long')
-  assert.equal(stats.predictsFrom, 45, 'the dial will not project further than 45')
-  assert.equal(stats.predictsFrom, pred.cycleLen, 'and predictsFrom is exactly what the dial uses')
-  assert.notEqual(stats.medianLength, stats.predictsFrom, 'so the screen has to explain the difference')
+  assert.equal(stats.medianLength, 57)
+  assert.equal(stats.predictsFrom, 57)
+  assert.equal(pred.cycleLen, 57)
+  assert.equal(pred.confidence, 'low', 'one long cycle is an early estimate')
 })
 
-test('a very short cycle is clamped the other way', async (t) => {
+test('a very short cycle is raised to 21 days', async (t) => {
   const A = driver()
   t.after(async () => { try { await A.engine.close() } catch {} cleanup() })
   await seed(A.call, ['2026-04-01', '2026-04-17']) // 16 days apart: usable, under the floor
