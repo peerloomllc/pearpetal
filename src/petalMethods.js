@@ -99,9 +99,15 @@ function encryptBackup (payload, password) {
   }
 }
 
+// New backups need this many characters. Older backups open with any password.
+const MIN_BACKUP_PASSWORD = 8
+// More than anybody can log: every day of 40 years is about 15,000.
+const MAX_BACKUP_ENTRIES = 20000
+
 // Open a wrapper produced by encryptBackup. A failed MAC (wrong password OR a
 // tampered file) throws 'wrong password'; decryption completes before any DB
 // write in import:data, so a bad password never leaves a partial import.
+// Saving always left out spaces at the start and end, so those never matter here.
 function decryptBackup (wrapper, password) {
   const e = wrapper && wrapper.enc
   if (!e || e.kdf !== 'argon2id' || e.cipher !== 'xsalsa20poly1305') throw new Error('unsupported backup format')
@@ -114,10 +120,16 @@ function decryptBackup (wrapper, password) {
   if (salt.length !== sodium.crypto_pwhash_SALTBYTES || nonce.length !== sodium.crypto_secretbox_NONCEBYTES || ct.length < sodium.crypto_secretbox_MACBYTES) throw new Error('corrupt backup')
   const opslimit = Number.isFinite(e.opslimit) ? e.opslimit : sodium.crypto_pwhash_OPSLIMIT_INTERACTIVE
   const memlimit = Number.isFinite(e.memlimit) ? e.memlimit : sodium.crypto_pwhash_MEMLIMIT_INTERACTIVE
+  // Every version saved with these limits, so a file never needs more.
+  if (opslimit > sodium.crypto_pwhash_OPSLIMIT_INTERACTIVE || memlimit > sodium.crypto_pwhash_MEMLIMIT_INTERACTIVE) throw new Error('unsupported backup format')
   const key = b4a.alloc(sodium.crypto_secretbox_KEYBYTES)
-  sodium.crypto_pwhash(key, b4a.from(String(password), 'utf8'), salt, opslimit, memlimit, sodium.crypto_pwhash_ALG_ARGON2ID13)
   const msg = b4a.alloc(ct.length - sodium.crypto_secretbox_MACBYTES)
-  if (!sodium.crypto_secretbox_open_easy(msg, ct, nonce, key)) throw new Error('wrong password')
+  const typed = String(password)
+  const opened = [...new Set([typed.trim(), typed])].filter(Boolean).some((pw) => {
+    sodium.crypto_pwhash(key, b4a.from(pw, 'utf8'), salt, opslimit, memlimit, sodium.crypto_pwhash_ALG_ARGON2ID13)
+    return sodium.crypto_secretbox_open_easy(msg, ct, nonce, key)
+  })
+  if (!opened) throw new Error('wrong password')
   try { return JSON.parse(b4a.toString(msg, 'utf8')) } catch { throw new Error('corrupt backup') }
 }
 function parseDataUrl (s) {
@@ -288,6 +300,11 @@ async function enablePrivate (ctx) {
 async function privPut (ctx, key, value) {
   if (isDeviceLinkEnabled()) { await ps.put(ctx, key, value); return }
   await putRow(ctx, await privateGroupId(ctx), key, value)
+}
+// Write many private-base rows, [key, value] each.
+async function privPutAll (ctx, rows) {
+  if (isDeviceLinkEnabled()) { await ps.putAll(ctx, rows); return }
+  for (const [key, value] of rows) await privPut(ctx, key, value)
 }
 // Read one private-base row (linearized/flushed first).
 async function privReadRow (ctx, key) {
@@ -570,6 +587,10 @@ function applyPrefsPatch (cur, patch = {}) {
 // Every pref a backup carries. Same list both ways, so a field added to
 // applyPrefsPatch and to this array survives a round trip.
 const BACKUP_PREFS = ['avgCycleLength', 'avgPeriodLength', 'lutealLength', 'goal', 'flower', 'conditions', 'birthControl', 'pregnancy']
+
+// What a day says, for comparing a backup with the log.
+const dayContent = (v) => JSON.stringify([v.flow || null, [...(v.symptoms || [])].sort(), [...(v.mood || [])].sort(), v.notes || '', typeof v.bbt === 'number' ? v.bbt : null])
+const EMPTY_DAY = dayContent({})
 
 async function getProfile (ctx) {
   return (await ctx.localDb.get('profile'))?.value || {}
@@ -1533,6 +1554,8 @@ const methods = {
   // local file the user saves themselves. No secrets (no identity/keys), no
   // internal fields - just the data the user entered. Never uploaded anywhere.
   'export:data': async ({ password } = {}, ctx) => {
+    const pw = String(password ?? '').trim()
+    if (password && pw.length < MIN_BACKUP_PASSWORD) throw new Error('password too short')
     const days = []; const periods = []
     if (await privHas(ctx)) {
       for (const v of await privRows(ctx, DAY_RANGE)) {
@@ -1564,14 +1587,16 @@ const methods = {
     if (ownAvatar) profile.avatar = ownAvatar
     const payload = { app: 'pearpetal', version: 1, exportedAt: Date.now(), days, periods, prefs, profile }
     // A non-empty password seals the payload; blank keeps the plaintext file.
-    return (password != null && String(password).length) ? encryptBackup(payload, password) : payload
+    return pw ? encryptBackup(payload, pw) : payload
   },
 
   // Import a previously exported JSON object into this device's private base
   // (creating one if this device has none - the recovery case). Entries are
-  // re-signed by this device; on a date collision the imported entry wins
-  // (fresh timestamp). Returns how many rows were written.
-  'import:data': async ({ data, password }, ctx) => {
+  // re-signed by this device. What is only in the backup is added, also a day or
+  // period that was removed here. Where the backup and this phone differ, `clash`
+  // says which one stays: 'mine' or 'backup'. Without it nothing is written and the
+  // answer says what differs, so the screen can ask.
+  'import:data': async ({ data, password, clash }, ctx) => {
     // Encrypted backups carry an `enc` wrapper; decrypt (password required) into
     // the same plaintext shape before the existing import logic runs. Decryption
     // happens before any write, so a wrong password never leaves a partial import.
@@ -1580,44 +1605,89 @@ const methods = {
       data = decryptBackup(data, password)
     }
     if (!data || data.app !== 'pearpetal' || !Array.isArray(data.days)) throw new Error('not a PearPetal export')
-    if (!(await privHas(ctx))) await enablePrivate(ctx)
-    let dCount = 0; let pCount = 0
-    for (const d of data.days) {
-      const nd = normDate(d && d.date)
-      if (!nd) continue
-      const val = { date: nd.iso, createdBy: pubkeyHex(ctx), createdAt: Date.now(), deleted: false }
+    const periods = Array.isArray(data.periods) ? data.periods : []
+    if (data.days.length + periods.length > MAX_BACKUP_ENTRIES) throw new Error('backup too large')
+
+    const has = await privHas(ctx)
+    const here = async (range, dateOf) => new Map((has ? await privRows(ctx, range) : []).filter((v) => v && !v.deleted).map((v) => [dateOf(v), v]))
+    const add = []; const differ = [] // rows to write: new here, and different from what is here
+    const added = { days: 0, periods: 0 }; const differs = { days: 0, periods: 0 }
+    const stamp = { createdBy: pubkeyHex(ctx), createdAt: Date.now(), deleted: false }
+
+    const myDays = await here(DAY_RANGE, (v) => v.date)
+    for (const [iso, d] of new Map(data.days.map((d) => [normDate(d && d.date)?.iso, d]))) {
+      if (!iso) continue
+      const val = { date: iso, ...stamp }
       if (d.flow === null || FLOW_VALUES.has(d.flow)) val.flow = d.flow ?? null
       if (Array.isArray(d.symptoms)) val.symptoms = d.symptoms.slice(0, 32).map((s) => String(s).slice(0, 40))
       if (Array.isArray(d.mood)) val.mood = d.mood.slice(0, 16).map((s) => String(s).slice(0, 40))
       if (typeof d.notes === 'string') val.notes = d.notes.slice(0, 2000)
       if (typeof d.bbt === 'number') val.bbt = d.bbt
-      await privPut(ctx, dayKey(nd.key), val)
-      dCount++
+      const theirs = dayContent(val); const mine = dayContent(myDays.get(iso) || {})
+      if (theirs === EMPTY_DAY || theirs === mine) continue
+      const isNew = mine === EMPTY_DAY
+      ;(isNew ? add : differ).push([dayKey(normDate(iso).key), val]); (isNew ? added : differs).days++
     }
-    for (const pr of (data.periods || [])) {
-      const ns = normDate(pr && pr.start)
-      if (!ns) continue
-      const end = pr.end && normDate(pr.end) ? normDate(pr.end).iso : null
-      await privPut(ctx, periodKey(ns.key), { start: ns.iso, end, createdBy: pubkeyHex(ctx), createdAt: Date.now(), deleted: false })
-      pCount++
+
+    const myPeriods = await here(PERIOD_RANGE, (v) => v.start)
+    for (const [iso, p] of new Map(periods.map((p) => [normDate(p && p.start)?.iso, p]))) {
+      if (!iso) continue
+      const end = normDate(p.end)?.iso ?? null
+      const mine = myPeriods.get(iso)
+      if (mine && (mine.end ?? null) === end) continue
+      ;(mine ? differ : add).push([periodKey(normDate(iso).key), { start: iso, end, ...stamp }]); (mine ? differs : added).periods++
     }
-    if (data.prefs && typeof data.prefs === 'object') {
-      // Same whitelist prefs:set uses, so nothing the app can set is dropped here.
-      // Pregnancy mode stays on: leaving it starts sharing again, and that asks first.
-      const cur = await getPrefs(ctx)
-      const { goal, pregnancy, ...rest } = data.prefs
-      const next = applyPrefsPatch(cur, sharingPaused(cur) ? rest : data.prefs)
-      await ctx.localDb.put('prefs', next)
-      if (isDeviceLinkEnabled()) await ps.putPrefs(ctx, next).catch(() => {})
+
+    // Same whitelist prefs:set uses, so nothing the app can set is dropped here.
+    // Pregnancy mode stays on: leaving it starts sharing again, and that asks first.
+    const cur = await getPrefs(ctx)
+    const patch = {}
+    for (const k of BACKUP_PREFS) {
+      if (data.prefs?.[k] == null || (sharingPaused(cur) && (k === 'goal' || k === 'pregnancy'))) continue
+      patch[k] = data.prefs[k]
     }
-    let profileRestored = false
-    if (data.profile && typeof data.profile === 'object') {
-      profileRestored = await applyProfile(ctx, data.profile).catch(() => false)
+    const content = (v) => JSON.stringify(Array.isArray(v) ? [...v].sort() : v)
+    const isSet = (v) => v != null && v !== false && !(Array.isArray(v) && !v.length)
+    const next = applyPrefsPatch(cur, patch)
+    for (const k of Object.keys(patch)) if (content(cur[k]) === content(next[k])) delete patch[k]
+    const settingsDiffer = Object.keys(patch).filter((k) => isSet(cur[k]))
+
+    const prof = await getProfile(ctx)
+    const profile = {}; const profileDiffers = {}
+    const name = typeof data.profile?.displayName === 'string' ? data.profile.displayName.trim().slice(0, 64) : ''
+    if (name && name !== prof.displayName) (prof.displayName ? profileDiffers : profile).displayName = name
+    const avatar = data.profile?.avatar
+    const picture = avatar ? parseDataUrl(avatar) : null
+    if (picture?.base64 && avatar !== prof.avatar && blobHash(b4a.from(picture.data, 'base64')) !== prof.avatarHash) {
+      (prof.avatar || prof.avatarHash ? profileDiffers : profile).avatar = avatar
     }
+
+    const clashes = { ...differs, settings: settingsDiffer.length, name: !!profileDiffers.displayName, picture: !!profileDiffers.avatar }
+    const clashing = Object.values(clashes).some(Boolean)
+    if (clashing && clash !== 'mine' && clash !== 'backup') return { ok: false, clashes }
+    const useBackup = clash === 'backup'
+    if (useBackup) Object.assign(profile, profileDiffers)
+    else for (const k of settingsDiffer) delete patch[k]
+
+    if (!has) await enablePrivate(ctx)
+    await privPutAll(ctx, useBackup ? [...add, ...differ] : add)
+    if (Object.keys(patch).length) {
+      const saved = applyPrefsPatch(cur, patch)
+      await ctx.localDb.put('prefs', saved)
+      if (isDeviceLinkEnabled()) await ps.putPrefs(ctx, saved).catch(() => {})
+    }
+    const profileRestored = Object.keys(profile).length ? !!(await applyProfile(ctx, profile).catch(() => false)) : false
     await refreshShares(ctx).catch(() => {})
     await refreshShareMeta(ctx).catch(() => {})   // a restored name reaches partners
     await refreshMemberIdentity(ctx).catch(() => {})
-    return { ok: true, days: dCount, periods: pCount, profile: profileRestored }
+    return {
+      ok: true,
+      days: added.days + (useBackup ? differs.days : 0),
+      periods: added.periods + (useBackup ? differs.periods : 0),
+      settings: Object.keys(patch).length,
+      profile: profileRestored,
+      clash: clashing ? clash : null,
+    }
   },
 
   // Start tracking: create the private base (idempotent - returns the existing

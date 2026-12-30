@@ -1,0 +1,13 @@
+{
+  "app": "pearpetal",
+  "version": 1,
+  "enc": {
+    "kdf": "argon2id",
+    "opslimit": 2,
+    "memlimit": 67108864,
+    "salt": "2zXJz2qfLhBQACVl9Dxphg==",
+    "nonce": "+HS7s3P9VQhG45OCUjZZCu+RqPLfuMjw",
+    "cipher": "xsalsa20poly1305",
+    "ct": "8FBt8Tto+IhwmO5CE9Q0QB3qI/uHvO36PrxWGodp1tD2VuHvS8R3z2ZTFRqETD58wd/ImJDySF0O1/PZ+h5XLFS2+p9CIidH2LHb8DOQCE0PDDq53afAtz0Y2JZ7CMEuqKvKdT10btndDrwfzbnxRPsyOSxmTGMQXl2JB861fDRRYyPicOYaJ4iei7bf2rbuo8dkR4l+J0eT2Jw6tmsTCDp6NvVIn0+WzU56ZT7MRYh4dMRXkjXH5Dl2sgJgYnijI5kX06EiwJc34DPoudMe9upvf2XMeLls7TwjuQ3HaKWCHctScDveBio/I/ibNFIt64XHiBEH6sDueAYUPZWG6ZujHxyVM2Fp0O2MYjgg9M58YzcDPRAlCMDsbULlf/T+sJGmTN9KPrWXCrprS93et1evRKxTrEwt8tfn5P2yqn352Q3x3QK6BwKHDqRquawC8XU6l2H1GRAmypDJjGgqMcfOb+gexoIrR13kIsqn3/t+N0Apsh+anqSfPMa9OzI0AxRP4vCmw3s6LFYmOEJccLxFYrEh7xKkI5c3Ha+JQqvnrUUWCYjR13Fo4QVlxDMC8X6xcbhNM8EM1RTZsxFwMZFzP2nMa0Dhpmu5y3H/JOrTqG23XMc4mhoaBlAaq9EqX6Azv1ng4T5tQtx6tpaykAAlsY656Ugl1hnGOFGBbi1LLnX8J2QRJbPPDu+pYYZ/G+1RgEZexHk1kBpXsMMyLrrF6JipPL5GNoXQunqg2WPwLKBx1L5IukUJMQqA1hyx8JdlWcy8VU8bbuvYE+Yz4a5lpXkZYCQUYmQx2bxnXYxs3JamdD2C9uCQqxZ1vVInQEsbkVmrrbfKHG5Oo0gNa0dklAxn6ZJyV3d+3boqbfQeAqKaHbQdGeS+0r3VtnxuomB0HGYpiiwEkCFxNKbs9V75JP7rF12ypKZ7JpvYg78q5qp1UEDjN4IM7psprTaNg1rX2Jey8j3T4rYf2myOrU6vlrMZGLNODl1SIQPBjCL/g1Bby6M+/N1UbnW4M/MlT7Qa9XaPQGol/ZvwFIqxAzM0wqcYLmfyTArpjiRO3VjvVI50YMtwjxfRnhWdssWxHafvI/w1uBAOQrp7N4dgfWGq2xwk/dBysJXb2lc3+ilVTCOzCSz/0b6GmSj1UJ7tdsfKp+ymhjGEwsk8"
+  }
+}

@@ -49,7 +49,7 @@ When your devices - or you and a partner - are online at the same time, whether 
 All sync traffic is encrypted in transit, and every entry is cryptographically signed by the device that wrote it - so a partner's device can never forge entries in your log.
 
 ### Pairing
-You link your own device, or accept a partner's invite, via a one-time link or QR code. The link encodes the cryptographic address - there is no server involved. The new phone asks before it links. Then your other device asks first and both show the same number. Your phone's own unlock comes before the code, your recovery phrase and a backup. Your other devices tell you when a new one is linked.
+You link your own device, or accept a partner's invite, via a one-time link or QR code. The link encodes the cryptographic address - there is no server involved. The new phone asks before it links. Then your other device asks first and both show the same number. Your phone's own unlock comes before the code and a backup. Your other devices tell you when a new one is linked.
 
 ---
 

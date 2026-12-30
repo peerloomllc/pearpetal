@@ -156,6 +156,17 @@ async function put (ctx, key, value, updatedAt) {
   return signed
 }
 
+// Write many rows ([key, value]), in groups: one append per row takes minutes for a
+// log of many years. The rows are the same as put() writes.
+const PUT_GROUP = 100
+async function putAll (ctx, rows) {
+  const dl = await getDeviceLink(ctx)
+  if (!dl.isWritable() && (await deviceStatus(ctx)).removed) throw new Error(REMOVED_MESSAGE)
+  for (let i = 0; i < rows.length; i += PUT_GROUP) {
+    await dl.personalBase.append(rows.slice(i, i + PUT_GROUP).map(([key, value]) => ({ op: 'put', type: typeForKey(key), key, value: signRow(ctx, value) })))
+  }
+}
+
 // Read one mirrored row (caller has already update()'d if it needs freshness).
 async function getRow (ctx, key) {
   return (await ctx.localDb.get(key).catch(() => null))?.value ?? null
@@ -295,6 +306,7 @@ module.exports = {
   linkStatus,
   update,
   put,
+  putAll,
   getRow,
   readRow,
   createReadStream,
