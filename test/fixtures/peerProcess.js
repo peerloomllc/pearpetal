@@ -53,4 +53,15 @@ async function waitFor (label, fn, ms = 60000) {
   throw new Error('timed out waiting for: ' + label + (last ? ' (last error: ' + last.message + ')' : ''))
 }
 
-module.exports = { startPeer, waitFor }
+// B joins with A's code and the person taps Link on A.
+async function linkPhones (A, B) {
+  const inv = await A.call('link:invite')
+  const joined = B.call('link:join', { inviteKey: inv.inviteKey, phoneName: B.name }, 120000)
+  let q = null
+  await Promise.race([joined, waitFor('A asks', async () => { q = (await A.call('link:status')).confirm; return !!q })])
+  await A.call('link:answer', { id: q.id, yes: true })
+  await joined
+  await waitFor('linked', async () => (await B.call('cycle:status')).hasBase === true)
+}
+
+module.exports = { startPeer, waitFor, linkPhones }

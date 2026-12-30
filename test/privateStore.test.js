@@ -53,6 +53,7 @@ test('typeForKey + parsePairUrl are pure and correct', () => {
   assert.equal(ps.typeForKey('device:abc'), null)
   const link = ps.parsePairUrl('pearpetal://pair?topic=aa&handshake=bb&identity=cc&expires=1699999999999')
   assert.deepEqual(link, { topic: 'aa', handshake: 'bb', identity: 'cc', expiresMs: 1699999999999 })
+  assert.equal(ps.parsePairUrl('pearpetal://pair?topic=aa&handshake=bb&identity=cc&expires=1699999999999&v=2').v, 2)
 })
 
 test('exists flips false -> true across enable()', async () => {

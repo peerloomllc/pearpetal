@@ -86,6 +86,8 @@ const IPC_TIMEOUT_MS = 20_000
 // through a large local import. A short bound here would break real pairing on a
 // slow network, which is a worse bug than the one being fixed.
 const IPC_TIMEOUT_SLOW_MS = 180_000
+// The person has to tap Link on the other phone first. A code lasts 15 minutes.
+const LINK_TIMEOUT_MS = 16 * 60_000
 const SLOW_METHODS = new Set([
   'init', 'cycle:create', 'link:invite', 'link:join', 'partner:join', 'share:create',
   'export:data', 'import:data', 'health:importFile', 'health:import', 'recovery:getPhrase',
@@ -95,7 +97,7 @@ function callRaw (method: string, args: any = {}): Promise<any> {
   if (!_worklet?.IPC) return Promise.resolve({ id: 0, error: 'engine not running' })
   return new Promise((resolve) => {
     const id = _nextId++
-    const ms = SLOW_METHODS.has(method) ? IPC_TIMEOUT_SLOW_MS : IPC_TIMEOUT_MS
+    const ms = method === 'link:join' ? LINK_TIMEOUT_MS : SLOW_METHODS.has(method) ? IPC_TIMEOUT_SLOW_MS : IPC_TIMEOUT_MS
     const timer = setTimeout(() => {
       if (!_pending.delete(id)) return
       resolve({ id, error: `the engine did not answer ${method} within ${Math.round(ms / 1000)}s` })
@@ -110,6 +112,15 @@ function callRaw (method: string, args: any = {}): Promise<any> {
       }
     }
   })
+}
+// A plain name for this device, used when the person has not named it
+// (Settings > Your devices) and in the question on the other phone while linking:
+// the model on Android, iPhone or iPad on iOS.
+function deviceModel (): string {
+  const k: any = (Platform as any).constants || {}
+  if (Platform.OS !== 'android') return (Platform as any).isPad ? 'iPad' : 'iPhone'
+  const model = [k.Manufacturer, k.Model].filter(Boolean).join(' ').trim() || 'Android phone'
+  return model.charAt(0).toUpperCase() + model.slice(1)
 }
 function emitEvent (event: string, data?: any) {
   _webViewRef?.current?.injectJavaScript(`window.__pearEvent(${JSON.stringify(event)}, ${JSON.stringify(data ?? null)}); true;`)
@@ -708,15 +719,7 @@ export default function Shell () {
           // lightning: address if one is installed, else show the wallet sheet).
           try { const can = await Linking.canOpenURL(String(args?.url ?? '')); return reply(id, { can: !!can }) } catch { return reply(id, { can: false }) }
         }
-        // A plain name for this device, used when the person has not named it
-        // (Settings > Your devices): the model on Android, iPhone or iPad on iOS.
-        case 'shell:deviceModel': {
-          const k: any = (Platform as any).constants || {}
-          const android = [k.Manufacturer, k.Model].filter(Boolean).join(' ').trim()
-          const ios = (Platform as any).isPad ? 'iPad' : 'iPhone'
-          const model = Platform.OS === 'android' ? (android || 'Android phone') : ios
-          return reply(id, { model: model.charAt(0).toUpperCase() + model.slice(1) })
-        }
+        case 'shell:deviceModel': return reply(id, { model: deviceModel() })
         case 'shell:haptic': {
           const k = args?.kind
           try {
@@ -932,7 +935,7 @@ export default function Shell () {
           return reply(id, { ok: true })
         }
         default: {
-          const wm = await callRaw(method, args)
+          const wm = await callRaw(method, method === 'link:join' ? { ...args, phoneName: deviceModel() } : args)
           if (wm && wm.error != null) return replyError(id, wm.error)
           return reply(id, wm ? wm.result : null)
         }

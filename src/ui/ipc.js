@@ -67,8 +67,10 @@ const SLOW_CALL_TIMEOUT_MS = 200_000
 // permission dialog and only come back when the person finishes with it, which
 // can be minutes. A timeout here would fail a flow that is working fine.
 const UNBOUNDED_CALLS = new Set(['shell:export', 'shell:import', 'shell:health:importFile', 'shell:health:importApple'])
+// Waits for a tap on the other phone, see LINK_TIMEOUT_MS in app/index.tsx.
+const LINK_TIMEOUT_MS = 17 * 60_000
 const timeoutFor = (method) =>
-  UNBOUNDED_CALLS.has(method) ? 0 : SLOW_CALLS.has(method) ? SLOW_CALL_TIMEOUT_MS : CALL_TIMEOUT_MS
+  method === 'link:join' ? LINK_TIMEOUT_MS : UNBOUNDED_CALLS.has(method) ? 0 : SLOW_CALLS.has(method) ? SLOW_CALL_TIMEOUT_MS : CALL_TIMEOUT_MS
 
 function realCall (method, args) {
   return new Promise((resolve, reject) => {

@@ -440,7 +440,7 @@ function Onboarding ({ onReady, onViewerReady, onStartSetup }) {
   const joinDevice = async (raw) => {
     if (busy) return
     setBusy(true); setErr('')
-    try { await call('link:join', { inviteKey: (typeof raw === 'string' ? raw : code).trim() }); haptic('success'); onReady() } catch (e) { setErr(e.message) } finally { setBusy(false) }
+    try { const r = await call('link:join', { inviteKey: (typeof raw === 'string' ? raw : code).trim() }); if (r?.cancelled) return; haptic('success'); onReady() } catch (e) { setErr(e.message) } finally { setBusy(false) }
   }
   const submit = () => (phase === 'link' ? joinDevice() : joinPartner())
   const onScanned = (txt) => { setScanning(false); (scanMode === 'device' ? joinDevice : joinPartner)(txt) }
@@ -2375,6 +2375,43 @@ function SeederModal ({ title, text, extra = null, busy = false, confirmLabel, d
   )
 }
 
+// Linking another phone. The old phone asks before it hands anything over, and both
+// phones show the same number. At the top of the app: the question can come on any
+// screen, and the page may have been loaded again since (link:status).
+const LINK_FAILED = {
+  update: 'Update PearPetal on your other device, then try again with a new code. Nothing was shared.',
+  tries: 'That code was tried too many times, so it no longer works. Try again with a new code.',
+  lost: 'The connection was lost. Try again with a new code.',
+}
+function LinkConfirm () {
+  const [ask, setAsk] = useState(null) // old phone: { id, name, number }
+  const [number, setNumber] = useState(null) // new phone
+  const [info, setInfo] = useState(null)
+  useEffect(() => {
+    call('link:status').then((s) => { if (s?.confirm) setAsk(s.confirm); if (s?.number) setNumber(s.number) }).catch(() => {})
+    const offs = [
+      on('pairingConfirm', (q) => { haptic('light'); setInfo(null); setAsk(q) }),
+      on('pairingConfirmGone', (d) => setAsk((a) => (a && a.id === d.id ? null : a))),
+      on('pairingNumber', (d) => setNumber(d.number)),
+      on('paired', (d) => { if (d?.role === 'primary') haptic('success') }),
+      on('pairingFailed', (d) => { if (LINK_FAILED[d?.code]) setInfo({ title: 'Could not link', text: LINK_FAILED[d.code] }) }),
+    ]
+    return () => offs.forEach((off) => off())
+  }, [])
+  const answer = async (yes) => {
+    const { id } = ask
+    setAsk(null)
+    const r = await call('link:answer', { id, yes }).catch(() => null)
+    if (!yes) setInfo({ title: 'Code closed', text: 'Nothing was shared. Someone else may have seen the code, so it no longer works. Your devices in Settings shows a new one.' })
+    else if (!r?.ok) setInfo({ title: 'Could not link', text: 'The other device is no longer waiting. Try again.' })
+  }
+  const digits = (n) => <div data-testid='link-number' style={{ color: colors.text.primary, fontSize: 34, fontWeight: 600, letterSpacing: 2, fontVariantNumeric: 'tabular-nums' }}>{n.slice(0, 3)} {n.slice(3)}</div>
+  if (ask) return <SeederModal title='Link this device?' text={`${ask.name || 'Another device'} wants to join your PearPetal. Only tap Link if it shows the same number:`} extra={digits(ask.number)} confirmLabel='Link' onConfirm={() => answer(true)} onClose={() => answer(false)} />
+  if (number) return <SeederModal title='Almost done' text='Check that your other device shows the same number, then tap Link there.' extra={digits(number)} onClose={() => { setNumber(null); call('link:cancel').catch(() => {}) }} />
+  if (info) return <SeederModal {...info} onClose={() => setInfo(null)} closeLabel='OK' />
+  return null
+}
+
 function SeederCard () {
   const showNameRef = useRef(true) // the pairing warning's "show the name" switch
   const [open, setOpen] = useState(false)
@@ -4015,6 +4052,7 @@ export default function App () {
     if (!key) { setNotice('That invite link looks empty or malformed.'); return }
     try {
       const r = await call(isLinkInvite(url) ? 'link:join' : 'partner:join', { inviteKey: key })
+      if (r?.cancelled) return
       haptic('success'); await boot()
       if (r?.waiting) setNotice('Their cycle opens once they have PearPetal open too.')
     } catch (e) { setNotice(e?.message || 'Could not open that invite.') }
@@ -4119,6 +4157,7 @@ export default function App () {
     <ThemeContext.Provider value={theme}>
      <BackContext.Provider value={backCtx}>
       <div style={showNav ? { paddingBottom: 'calc(64px + var(--pear-safe-bottom))' } : undefined}>{content}</div>
+      <LinkConfirm />
       {showNav && <BottomNav active={navActive} onTab={setScreen} tabs={navTabs} />}
       {/* Not over anything else that is open: it waits. */}
       {newNotes && showNav && screen === 'main' && !periodSheet && !daySheet && !dialInfo && !flowerSheet && <WhatsNewModal sections={newNotes} onClose={() => setNewNotes(null)} />}

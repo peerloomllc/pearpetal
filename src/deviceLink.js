@@ -168,6 +168,10 @@ function firePersonalUpdated (ctx) { try { if (_onPersonalUpdated) _onPersonalUp
 let _encryptNewBases = true
 function _setEncryptNewBasesForTest (v) { _encryptNewBases = !!v }
 
+// This phone's name for the question on the other one, from the shell with link:join.
+let _phoneName = ''
+function setPhoneName (name) { _phoneName = typeof name === 'string' ? name : '' }
+
 let _dlPromise = null
 let _dl = null // the started instance, for callers that must not start it
 function getDeviceLink (ctx) {
@@ -196,12 +200,17 @@ function getDeviceLink (ctx) {
       // In the roster row, so a removed device can be matched to the shares it made.
       appPubkey: () => b4a.toString(ctx.identity.publicKey, 'hex'),
       encryptNewBases: _encryptNewBases,
+      // The old phone asks before it links, and both show the same number
+      // (LinkConfirm in App.jsx).
+      confirmLink: true,
+      deviceName: () => _phoneName,
       onEvent: (event, data) => {
         try {
           ctx.emit(event, data)
           // Drive the UI's on-demand refresh when the personal base changes (a
           // replicated remote edit) or the linked-device roster changes.
-          if (event === 'personalUpdated' || event === 'linkedDevicesChanged') ctx.emit('group:updated', { personal: true })
+          // A failed link also closed the code, so the devices list needs a new one.
+          if (event === 'personalUpdated' || event === 'linkedDevicesChanged' || event === 'pairingFailed') ctx.emit('group:updated', { personal: true })
           if (event === 'personalUpdated') firePersonalUpdated(ctx)
           if (event === 'linkedDevicesChanged' && dl) keepName(dl, ctx.localDb).catch(() => {})
         } catch {}
@@ -269,6 +278,7 @@ module.exports = {
   republishOnce,
   getDeviceLink,
   currentDeviceLink,
+  setPhoneName,
   onPersonalUpdated,
   _setEncryptNewBasesForTest,
   _resetForTest,

@@ -23,7 +23,7 @@
 
 const b4a = require('b4a')
 const { signValue } = require('@peerloom/core/records')
-const { getDeviceLink, makeKeystore, republishOnce } = require('./deviceLink')
+const { getDeviceLink, currentDeviceLink, setPhoneName, makeKeystore, republishOnce } = require('./deviceLink')
 
 function pubkeyHex (ctx) { return b4a.toString(ctx.identity.publicKey, 'hex') }
 
@@ -41,7 +41,7 @@ function typeForKey (key) {
   return null
 }
 
-// Parse a `pearpetal://pair?topic=..&handshake=..&identity=..&expires=..` URL (as
+// Parse a `pearpetal://pair?topic=..&handshake=..&identity=..&expires=..&v=2` URL (as
 // minted by device-link's startPairing) into the shape consumePairLink wants.
 // Manual query parse - no global URL/URLSearchParams dependency in the Bare
 // runtime. Accepts a bare query string or a full URL.
@@ -53,7 +53,7 @@ function parsePairUrl (url) {
     if (i < 0) continue
     p[decodeURIComponent(kv.slice(0, i))] = decodeURIComponent(kv.slice(i + 1))
   }
-  return { topic: p.topic, handshake: p.handshake, identity: p.identity, expiresMs: Number(p.expires) }
+  return { topic: p.topic, handshake: p.handshake, identity: p.identity, expiresMs: Number(p.expires), ...(p.v ? { v: Number(p.v) } : {}) }
 }
 
 // --- lifecycle -------------------------------------------------------------
@@ -86,13 +86,47 @@ async function linkInvite (ctx) {
 // Link THIS (fresh) device by consuming a scanned pair URL. Resolves once paired
 // (this device is a writer on the founder's personal base). Refuses if this
 // device already has its own cycle, to avoid a split identity.
-async function linkJoin (ctx, inviteKey) {
+// The other phone asks first, so this can take until the code runs out. `phoneName` is
+// shown there. Returns { cancelled: true } when the person cancels here.
+async function linkJoin (ctx, inviteKey, phoneName) {
   const dl = await getDeviceLink(ctx)
   if (dl.isEnabled) throw new Error('this device is already tracking a cycle')
   const link = parsePairUrl(inviteKey)
   if (!link.topic || !link.handshake || !link.identity) throw new Error('invalid pair link')
-  await dl.consumePairLink(link)
+  setPhoneName(phoneName)
+  try {
+    await dl.consumePairLink(link)
+  } catch (e) {
+    if (e && e.code === 'stopped') return { cancelled: true }
+    if (/expired/.test(e?.message)) throw new Error('That code ran out. Your other device shows a new one under Your devices.')
+    throw e
+  } finally {
+    ctx.emit('pairingNumber', { number: null })
+  }
   return { writable: !!(dl.personalBase && dl.personalBase.writable) }
+}
+
+// The person's answer to `pairingConfirm`. No closes the code, so the devices list
+// fetches a new one.
+async function linkAnswer (ctx, id, yes) {
+  const dl = await getDeviceLink(ctx)
+  const ok = await dl.answerPairing(id, yes)
+  ctx.emit('group:updated', { personal: true })
+  return { ok }
+}
+
+// Cancel on the new phone.
+async function linkCancel (ctx) {
+  const dl = await getDeviceLink(ctx)
+  if (dl.getPairingStatus().role === 'secondary') dl.cancelPairing()
+}
+
+// What LinkConfirm shows when the page was loaded again: the open question (old
+// phone) or the number (new phone).
+function linkStatus () {
+  const dl = currentDeviceLink()
+  const { confirm = null, number = null } = dl ? dl.getPairingStatus() : {}
+  return { confirm, number }
 }
 
 // --- reads / writes --------------------------------------------------------
@@ -245,6 +279,9 @@ module.exports = {
   enable,
   linkInvite,
   linkJoin,
+  linkAnswer,
+  linkCancel,
+  linkStatus,
   update,
   put,
   getRow,
