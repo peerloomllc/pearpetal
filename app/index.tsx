@@ -15,10 +15,10 @@ import { Worklet } from 'react-native-bare-kit'
 import b4a from 'b4a'
 import { Asset } from 'expo-asset'
 import * as FileSystem from 'expo-file-system/legacy'
+import { Directory, File } from 'expo-file-system'
 import * as Linking from 'expo-linking'
 import * as Haptics from 'expo-haptics'
 import * as LocalAuthentication from 'expo-local-authentication'
-import * as Sharing from 'expo-sharing'
 import * as DocumentPicker from 'expo-document-picker'
 import * as Notifications from 'expo-notifications'
 import AsyncStorage from '@react-native-async-storage/async-storage'
@@ -63,6 +63,13 @@ function safFolderLabel (treeUri: string): string {
   } catch { return '' }
 }
 
+// The same for a folder picked on an iPhone, where the two top folders have names
+// nobody knows.
+function iosFolderLabel (uri: string): string {
+  const name = decodeURIComponent(uri.replace(/\/+$/, '').split('/').pop() || '')
+  return name === 'File Provider Storage' ? 'On My iPhone' : name === 'com~apple~CloudDocs' ? 'iCloud Drive' : name
+}
+
 // A safe, single-segment file base name (no path separators or NULs).
 function sanitizeFilename (name: unknown): string {
   const s = typeof name === 'string' ? name : ''
@@ -100,6 +107,8 @@ const IPC_TIMEOUT_MS = 20_000
 const IPC_TIMEOUT_SLOW_MS = 180_000
 // The person has to tap Link on the other phone first. A code lasts 15 minutes.
 const LINK_TIMEOUT_MS = 16 * 60_000
+// The biggest backup file to open. 40 years with a note every day is about 12 MB.
+const MAX_BACKUP_BYTES = 20 * 1024 * 1024
 const SLOW_METHODS = new Set([
   'init', 'cycle:create', 'link:invite', 'link:join', 'partner:join', 'share:create',
   'export:data', 'import:data', 'health:importFile', 'health:import', 'recovery:getPhrase',
@@ -316,8 +325,8 @@ async function makeRemindersDiscreet () {
   emitEvent('notifications:changed')
 }
 
-// The app's own copy of an exported backup, written only for the share sheet.
-// Deleted when the sheet closes, at launch and on erase.
+// Copies of exported backups that older versions made for the share sheet. Deleted at
+// launch and on erase.
 async function deleteBackupCopies () {
   try {
     const dir = FileSystem.cacheDirectory!
@@ -325,6 +334,74 @@ async function deleteBackupCopies () {
       if (name.startsWith('pearpetal-backup')) await FileSystem.deleteAsync(dir + name, { idempotent: true })
     }
   } catch {}
+}
+
+// Save a backup as a NEW file in a folder the person picks, read it back and compare.
+// Nothing is uploaded, and a file that is already there is never opened. If the new
+// file is not right, only that one is removed. The folder is asked for every time.
+type Saved = { ok: boolean, canceled?: boolean, folder?: string }
+async function saveBackupAndroid (name: string, contents: string): Promise<Saved> {
+  const SAF = FileSystem.StorageAccessFramework
+  const perm = await SAF.requestDirectoryPermissionsAsync()
+  if (!perm.granted) return { ok: false, canceled: true }
+  let uri: string | null = null
+  try {
+    // Makes a new file every time: Android adds a number when the name is taken.
+    uri = await SAF.createFileAsync(perm.directoryUri, name, 'application/json')
+    await FileSystem.writeAsStringAsync(uri, contents)
+    if (await FileSystem.readAsStringAsync(uri) !== contents) throw new Error('not the same')
+    return { ok: true, folder: safFolderLabel(perm.directoryUri) }
+  } catch {
+    if (uri) await SAF.deleteAsync(uri, { idempotent: true }).catch(() => {})
+    return { ok: false }
+  }
+}
+async function saveBackupIos (name: string, contents: string): Promise<Saved> {
+  let dir: Directory
+  try { dir = await Directory.pickDirectoryAsync() as Directory } catch (e: any) {
+    return { ok: false, canceled: /cancel/i.test(e?.message ?? '') }
+  }
+  let file: File | null = null
+  try {
+    let next = new File(dir, name + '.json')
+    for (let n = 2; next.exists; n++) next = new File(dir, `${name}-${n}.json`)
+    next.create()
+    file = next
+    file.write(contents)
+    if (await file.text() !== contents) throw new Error('not the same')
+    return { ok: true, folder: iosFolderLabel(dir.uri) }
+  } catch {
+    try { file?.delete() } catch {}
+    return { ok: false }
+  }
+}
+
+// Read a file from another health app. Apple's export.xml runs to hundreds of
+// megabytes, nearly all of it records we do not import, so a big one is read in
+// pieces and only the lines we need are kept. The parser goes line by line too.
+const HEALTH_LINES = ['HKQuantityTypeIdentifierBasalBodyTemperature', 'HKCategoryTypeIdentifierMenstrualFlow']
+const READ_PIECE = 2 * 1024 * 1024
+async function readHealthFile (uri: string): Promise<{ text?: string, reason?: string }> {
+  const info = await FileSystem.getInfoAsync(uri)
+  const size = info.exists ? info.size : 0
+  if (size <= READ_PIECE) return { text: await FileSystem.readAsStringAsync(uri) }
+  const piece = async (position: number) => atob(await FileSystem.readAsStringAsync(uri, { encoding: FileSystem.EncodingType.Base64, position, length: Math.min(READ_PIECE, size - position) }))
+  let rest = await piece(0)
+  if (!rest.includes('<HealthData')) return size > MAX_BACKUP_BYTES ? { reason: 'toolarge' } : { text: await FileSystem.readAsStringAsync(uri) }
+  const kept: string[] = []
+  let keptLength = 0
+  for (let position = rest.length; ;) {
+    const lines = rest.split('\n')
+    rest = position < size ? lines.pop()! : ''
+    for (const l of lines) if (HEALTH_LINES.some((h) => l.includes(h))) { kept.push(l); keptLength += l.length }
+    if (rest.length > MAX_BACKUP_BYTES || keptLength > MAX_BACKUP_BYTES) return { reason: 'toolarge' }
+    if (position >= size) break
+    const next = await piece(position)
+    if (!next) return { reason: 'unreadable' }
+    position += next.length
+    rest += next
+  }
+  return { text: '<HealthData>\n' + kept.join('\n') + '\n</HealthData>' }
 }
 
 // Throw the worklet away and start a clean one. Used after an erase: the engine
@@ -809,50 +886,17 @@ export default function Shell () {
           return reply(id, { ok: true })
         }
         case 'shell:export': {
-          // Save the backup JSON to a real, user-visible file. Nothing is uploaded.
-          //   Android: prompt for a destination folder every time via the Storage
-          //   Access Framework, then write into it. We deliberately do NOT persist
-          //   the grant - the user asked to choose the location on every export.
-          //   The share sheet is skipped on purpose: on scoped-storage / GrapheneOS
-          //   it does not offer the Files app, so a user could not save to Downloads.
-          //   iOS: no Downloads folder; route through the share sheet ("Save to
-          //   Files").
-          const filename = sanitizeFilename(args?.filename) || 'pearpetal-backup.json'
+          const name = (sanitizeFilename(args?.filename) || 'pearpetal-backup').replace(/\.json$/i, '')
           const contents = String(args?.json ?? '')
-          if (Platform.OS === 'android') {
-            const SAF = (FileSystem as any).StorageAccessFramework
-            if (SAF) {
-              const baseName = filename.replace(/\.json$/i, '')
-              const perm = await withPicker<any>(() => SAF.requestDirectoryPermissionsAsync())
-              if (!perm.granted) return reply(id, { ok: false, canceled: true })
-              // Overwrite an existing same-name backup in the chosen folder rather
-              // than piling up "pearpetal-backup (1).json"; createFileAsync always
-              // mints a new numbered doc, so look for the file first.
-              let fileUri: string | null = null
-              try {
-                const entries: string[] = await SAF.readDirectoryAsync(perm.directoryUri)
-                fileUri = entries.find((u) => decodeURIComponent(u).endsWith('/' + baseName + '.json')) ?? null
-              } catch {}
-              if (!fileUri) fileUri = await SAF.createFileAsync(perm.directoryUri, baseName, 'application/json')
-              await FileSystem.writeAsStringAsync(fileUri, contents, { encoding: FileSystem.EncodingType.UTF8 })
-              return reply(id, { ok: true, savedToFolder: true, folder: safFolderLabel(perm.directoryUri) })
-            }
-            // SAF unavailable (should not happen on Android): fall through to share.
-          }
-          const path = FileSystem.cacheDirectory + filename
-          try {
-            await FileSystem.writeAsStringAsync(path, contents, { encoding: FileSystem.EncodingType.UTF8 })
-            if (await Sharing.isAvailableAsync()) await withPicker(() => Sharing.shareAsync(path, { mimeType: 'application/json', dialogTitle: 'Save your PearPetal backup' }))
-          } finally {
-            await deleteBackupCopies()
-          }
-          return reply(id, { ok: true })
+          return reply(id, await withPicker(() => (Platform.OS === 'ios' ? saveBackupIos : saveBackupAndroid)(name, contents)))
         }
         case 'shell:import': {
           const res = await withPicker(() => DocumentPicker.getDocumentAsync({ type: 'application/json', copyToCacheDirectory: true }))
           if (res.canceled || !res.assets?.[0]?.uri) return reply(id, { json: null })
           const uri = res.assets[0].uri
           try {
+            const info = await FileSystem.getInfoAsync(uri)
+            if (info.exists && info.size > MAX_BACKUP_BYTES) return reply(id, { json: null, tooLarge: true })
             const json = await FileSystem.readAsStringAsync(uri, { encoding: FileSystem.EncodingType.UTF8 })
             return reply(id, { json })
           } finally {
@@ -885,25 +929,16 @@ export default function Shell () {
           const res = await withPicker(() => DocumentPicker.getDocumentAsync({ type: '*/*', copyToCacheDirectory: true }))
           if (res.canceled || !res.assets?.[0]?.uri) return reply(id, { ok: false, reason: 'cancelled' })
           const asset = res.assets[0]
-          // Apple's export.xml routinely runs to hundreds of megabytes, nearly all
-          // of it record types we do not import. Read it, then keep only the lines
-          // that matter before handing anything to the worklet - the parser is
-          // line-oriented precisely so this pre-filter is safe.
-          let text: string
+          let read: { text?: string, reason?: string }
           try {
-            text = await FileSystem.readAsStringAsync(asset.uri, { encoding: FileSystem.EncodingType.UTF8 })
+            read = await readHealthFile(asset.uri)
           } catch {
-            return reply(id, { ok: false, reason: 'unreadable' })
+            read = { reason: 'unreadable' }
           } finally {
             FileSystem.deleteAsync(asset.uri, { idempotent: true }).catch(() => {})
           }
-          if (text.length > 2_000_000 && text.indexOf('<Record') !== -1) {
-            const kept = text.split('\n').filter((l) =>
-              l.indexOf('HKQuantityTypeIdentifierBasalBodyTemperature') !== -1 ||
-              l.indexOf('HKCategoryTypeIdentifierMenstrualFlow') !== -1)
-            text = '<HealthData>\n' + kept.join('\n') + '\n</HealthData>'
-          }
-          const out = await callRaw('health:importFile', { text })
+          if (read.text == null) return reply(id, { ok: false, reason: read.reason })
+          const out = await callRaw('health:importFile', { text: read.text })
           if (out?.error) return reply(id, { ok: false, reason: String(out.error) })
           return reply(id, { name: asset.name || '', ...(out?.result || {}) })
         }

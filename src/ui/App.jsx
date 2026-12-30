@@ -8,9 +8,9 @@
 // The petal dial and partner sharing are deliberately NOT here yet (later
 // slices). This proves the data path end to end: log on device A, see on B.
 
-import { useEffect, useLayoutEffect, useState, useCallback, useRef, useMemo, createContext, useContext } from 'react'
+import { useEffect, useLayoutEffect, useState, useCallback, useRef, useMemo, createContext, useContext, useId } from 'react'
 import { createPortal } from 'react-dom'
-import { Flower, ShareNetwork, Gear, Info, CaretRight, CaretLeft, Camera, CalendarBlank, QrCode, Copy, Trash, Check, Pill, Database, Heart, CurrencyBtc, Code, EnvelopeSimple, Lightning, CheckCircle, ArrowSquareOut, Key, Devices as DevicesIcon, PencilSimple, WifiHigh, Target, Bell, Palette, Drop, Lock, Eye, HardDrives } from '@phosphor-icons/react'
+import { Flower, ShareNetwork, Gear, Info, CaretRight, CaretLeft, Camera, CalendarBlank, QrCode, Copy, Trash, Check, Pill, Database, Heart, CurrencyBtc, Code, EnvelopeSimple, Lightning, CheckCircle, ArrowSquareOut, Devices as DevicesIcon, PencilSimple, WifiHigh, Target, Bell, Palette, Drop, Lock, Eye, EyeSlash, HardDrives, WarningCircle } from '@phosphor-icons/react'
 import QRCode from 'qrcode'
 import jsQR from 'jsqr'
 import { call, on, haptic } from './ipc.js'
@@ -573,9 +573,6 @@ function SetupWizard ({ onDone }) {
   const [periodStart, setPeriodStart] = useState('')
   const [notif, setNotif] = useState(null)
   const [busy, setBusy] = useState(false)
-  const [pendingImport, setPendingImport] = useState(null) // encrypted backup awaiting its password
-  const [restoreErr, setRestoreErr] = useState('')
-
   // The app lock step is only there when the phone can unlock it and it is not on yet.
   const [offerLock, setOfferLock] = useState(false)
   const [lockNote, setLockNote] = useState('')
@@ -588,36 +585,13 @@ function SetupWizard ({ onDone }) {
 
   // Restore path from the first step: import a backup instead of manual setup.
   // import:data merges into the base start() just created; on success we skip the
-  // questions the backup answers. Encrypted backups route through the password sheet.
-  const restored = async () => {
+  // questions the backup answers.
+  const restore = useBackupImport(async () => {
     haptic('success')
     const p = await call('prefs:get').catch(() => null)
     if (p?.goal) setPrefs((x) => ({ ...x, goal: p.goal }))
     setStep(steps.indexOf('period') + 1)
-  }
-  const doRestore = async () => {
-    setRestoreErr('')
-    const inShell = typeof window !== 'undefined' && !!window.ReactNativeWebView
-    if (inShell) {
-      let json = null
-      try { const r = await call('shell:import'); json = r && r.json } catch { setRestoreErr('Could not open that file. Please try again.'); return }
-      if (json) restoreJson(json)
-      return
-    }
-    const input = document.createElement('input'); input.type = 'file'; input.accept = 'application/json,.json'
-    input.onchange = () => { const f = input.files && input.files[0]; if (!f) return; const rd = new FileReader(); rd.onload = () => restoreJson(String(rd.result)); rd.readAsText(f) }
-    input.click()
-  }
-  const restoreJson = async (json) => {
-    let parsed
-    try { parsed = JSON.parse(json) } catch { setRestoreErr('That file could not be read. Choose a valid PearPetal backup.'); return }
-    if (parsed && parsed.enc) { setPendingImport(parsed); return }
-    try { await call('import:data', { data: parsed }); await restored() } catch (e) { setRestoreErr(friendlyImportError(e)) }
-  }
-  const submitRestore = async (pw) => {
-    await call('import:data', { data: pendingImport, password: pw }) // throws 'wrong password' -> sheet shows a friendly error
-    setPendingImport(null); await restored()
-  }
+  })
 
   const savePrefs = async (patch) => { setPrefs((p) => ({ ...p, ...patch })); await call('prefs:set', patch).catch(() => {}) }
   const logPeriod = async () => {
@@ -668,9 +642,9 @@ function SetupWizard ({ onDone }) {
         {title('Set up your cycle', 'A few quick questions so your dial starts out accurate. New to PearPetal, or picking up from a backup?')}
         <div style={{ ...card, display: 'flex', flexDirection: 'column', gap: spacing.md }}>
           <Btn onClick={() => go(1)}>Set up my cycle</Btn>
-          <Btn kind='ghost' onClick={doRestore}>Restore from a backup</Btn>
+          <Btn kind='ghost' onClick={restore.pick}>Restore from a backup</Btn>
         </div>
-        {restoreErr && <div style={{ color: colors.error, textAlign: 'center', fontSize: 14 }}>{restoreErr}</div>}
+        {restore.ui}
       </>
     )
   } else if (s === 'goal') {
@@ -743,7 +717,6 @@ function SetupWizard ({ onDone }) {
       <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflowY: 'auto' }}>
         <div style={{ margin: 'auto 0', display: 'flex', flexDirection: 'column', gap: spacing.lg }}>{body}</div>
       </div>
-      {pendingImport && <ImportPasswordSheet onSubmit={submitRestore} onClose={() => setPendingImport(null)} />}
     </div>
   )
 }
@@ -2740,37 +2713,6 @@ function ViewerSettings ({ themePref, onTheme, onErased }) {
   )
 }
 
-// The device-link recovery phrase (SLIP-48 mnemonic). Renders nothing unless the
-// device-link path is active and a phrase exists, so it stays hidden in
-// production until the flag flips. Reveal-on-tap, after the phone's own unlock; the
-// phrase never leaves the device unless the user copies it.
-function RecoveryPhraseCard () {
-  const [available, setAvailable] = useState(false)
-  const [phrase, setPhrase] = useState(null)
-  const [open, setOpen] = useState(false)
-  const [copied, setCopied] = useState(false)
-  useEffect(() => { call('recovery:available').then((r) => setAvailable(!!r?.available)).catch(() => {}) }, [])
-  if (!available) return null
-  const words = phrase ? phrase.trim().split(/\s+/) : []
-  const reveal = async () => { try { setPhrase((await call('recovery:getPhrase')).phrase) } catch {} }
-  const copy = async () => { try { await navigator.clipboard.writeText(phrase); setCopied(true); haptic('success'); setTimeout(() => setCopied(false), 1500) } catch {} }
-  return (
-    <CollapsibleCard title='Recovery phrase' icon={Key} open={open} onToggle={() => { setOpen(!open); setPhrase(null) }}>
-      <div style={{ color: colors.text.muted, fontSize: 12 }}>These words are your identity. Write them down and keep them somewhere safe and private - they let you set up a new device. On their own they do <strong style={{ color: colors.text.secondary, fontWeight: 500 }}>not</strong> restore your cycle log; for that keep a backup (Your data).</div>
-      {phrase ? (
-        <>
-          <div style={{ background: colors.surface.input, border: `1px solid ${colors.border}`, borderRadius: radius.lg, padding: spacing.md, display: 'grid', gridTemplateColumns: '1fr 1fr', gap: spacing.xs, fontFamily: 'ui-monospace, monospace', fontSize: 13, color: colors.text.primary }}>
-            {words.map((w, i) => (<div key={i}><span style={{ color: colors.text.muted }}>{i + 1}. </span>{w}</div>))}
-          </div>
-          <Btn kind='ghost' onClick={copy}>{copied ? 'Copied' : 'Copy phrase'}</Btn>
-        </>
-      ) : (
-        <Btn onClick={reveal}>Reveal phrase</Btn>
-      )}
-    </CollapsibleCard>
-  )
-}
-
 // After the private log has moved onto an encrypted copy
 // (proposals/2026-10-12-encrypt-private-log.md), the old unencrypted copy stays on
 // this phone until the person deletes it. Shown only then. Each phone asks for its
@@ -3269,18 +3211,17 @@ function EraseEverythingCard ({ viewer = false, onBackup, onErased }) {
 
 function CycleSettings ({ onClose, onSaved, onFlower, scrollTo, onScrolled, themePref = 'dark', onTheme, onErased }) {
   const [prefs, setPrefs] = useState(null)
-  const [dataMsg, setDataMsg] = useState(null) // { text, tone: 'success'|'error'|'muted' }
   const [exportPw, setExportPw] = useState('') // optional backup password (blank = plaintext)
-  const [pendingImport, setPendingImport] = useState(null) // encrypted wrapper awaiting its password
-  const [successModal, setSuccessModal] = useState(null) // { title, message } -> export/import result popup
+  const [exportPw2, setExportPw2] = useState('') // typed again
+  const [showPw, setShowPw] = useState(false)
+  const [notice, setNotice] = useState(null) // { title, message, error } -> what came of an export or import
   const [healthBusy, setHealthBusy] = useState(false) // health-export import in flight
   const [goalAsk, setGoalAsk] = useState(null) // GoalSharingSheet, before pregnancy mode goes on or off
-  const [healthMsg, setHealthMsg] = useState(null) // { text, tone } shown INSIDE the health block
   const [appleHealth, setAppleHealth] = useState(false) // iOS: HealthKit usable on this device
   // The advanced/occasional sections collapse independently (collapsed by default).
   const [openSection, setOpenSection] = useState({})
   const toggleSection = (id) => setOpenSection((s) => ({ ...s, [id]: !s[id] }))
-  // Device-link surfaces (recovery phrase + linked devices) show only when the
+  // Device-link surfaces (linked devices) show only when the
   // device-link path is active; hidden in production until the flag flips.
   const [dlEnabled, setDlEnabled] = useState(false)
   useEffect(() => { call('deviceLink:status').then((r) => setDlEnabled(!!(r && r.enabled))).catch(() => {}) }, [])
@@ -3299,6 +3240,7 @@ function CycleSettings ({ onClose, onSaved, onFlower, scrollTo, onScrolled, them
     const t = setTimeout(() => { document.getElementById(`${scrollTo}-section`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); onScrolled && onScrolled() }, 140)
     return () => clearTimeout(t)
   }, [prefs, scrollTo])
+  const restore = useBackupImport((r) => { haptic('success'); setNotice(importResult(r)); loadPrefs(); onSaved && onSaved() })
   if (!prefs) return null
   const save = async (patch) => { setPrefs((p) => ({ ...p, ...patch })); await call('prefs:set', patch).catch(() => {}); onSaved && onSaved() }
   const setGoal = async (patch) => {
@@ -3321,15 +3263,16 @@ function CycleSettings ({ onClose, onSaved, onFlower, scrollTo, onScrolled, them
       const why = {
         cancelled: null, // the user backed out; say nothing
         unreadable: 'That file could not be opened.',
+        toolarge: 'That file is too large to open. If your other app can export a shorter period, try that.',
         unrecognised: 'That does not look like a health export. Try the file your other app produced, not a screenshot or a report.',
-      }[r && r.reason] || 'That file could not be read.'
-      if (why) setHealthMsg({ text: why, tone: 'muted' })
+      }[(r && r.reason) || 'unreadable']
+      if (why !== null) setNotice({ title: 'Could not import', message: why || 'That file could not be read.', error: true })
       return
     }
     const wrote = (r.added || 0) + (r.updated || 0)
     const kept = r.keptManual ? ' Your own entries were left as they are.' : ''
-    if (!r.read) { setHealthMsg({ text: 'That file had no temperatures or period days in it.', tone: 'muted' }); return }
-    setSuccessModal({
+    if (!r.read) { setNotice({ title: 'Nothing found', message: 'That file had no temperatures or period days in it.', error: true }); return }
+    setNotice({
       title: wrote ? 'Imported' : 'Nothing new to add',
       message: wrote
         ? `Added ${wrote} ${wrote === 1 ? 'entry' : 'entries'} from your file.${kept}`
@@ -3340,25 +3283,23 @@ function CycleSettings ({ onClose, onSaved, onFlower, scrollTo, onScrolled, them
   // purpose - so an empty result says "nothing found", never "you denied us".
   const doAppleImport = async () => {
     setHealthBusy(true)
-    setHealthMsg(null)
     try {
       const r = await call('shell:health:importApple', { days: 180 })
-      if (!r || r.ok === false) { setHealthMsg({ text: 'Apple Health could not be read on this device.', tone: 'muted' }); return }
-      if (!r.read) { setHealthMsg({ text: 'No temperatures or period days were found in Apple Health. If you expected some, check PearPetal is allowed to read them in Health, under Sharing.', tone: 'muted' }); return }
+      if (!r || r.ok === false) { setNotice({ title: 'Could not import', message: 'Apple Health could not be read on this device.', error: true }); return }
+      if (!r.read) { setNotice({ title: 'Nothing found', message: 'No temperatures or period days were found in Apple Health. If you expected some, check PearPetal is allowed to read them in Health, under Sharing.', error: true }); return }
       const wrote = (r.added || 0) + (r.updated || 0)
       const kept = r.keptManual ? ' Your own entries were left as they are.' : ''
-      setSuccessModal({
+      setNotice({
         title: wrote ? 'Imported' : 'Nothing new to add',
         message: wrote
           ? `Added ${wrote} ${wrote === 1 ? 'entry' : 'entries'} from Apple Health.${kept}`
           : `Everything in Apple Health was already in your log.${kept}`,
       })
-    } catch { setHealthMsg({ text: 'That import could not be completed.', tone: 'error' }) }
+    } catch { setNotice({ title: 'Could not import', message: 'That import could not be completed.', error: true }) }
     finally { setHealthBusy(false) }
   }
   const doHealthImport = async () => {
     setHealthBusy(true)
-    setHealthMsg(null)
     try {
       if (inShell) { applyHealthResult(await call('shell:health:importFile')) } else {
         const input = document.createElement('input'); input.type = 'file'; input.accept = '.xml,.csv,.txt,text/csv,text/xml'
@@ -3367,7 +3308,7 @@ function CycleSettings ({ onClose, onSaved, onFlower, scrollTo, onScrolled, them
           if (!f) { setHealthBusy(false); return }
           const rd = new FileReader()
           rd.onload = async () => {
-            try { applyHealthResult(await call('health:importFile', { text: String(rd.result) })) } catch { setHealthMsg({ text: 'That file could not be read.', tone: 'error' }) }
+            try { applyHealthResult(await call('health:importFile', { text: String(rd.result) })) } catch { setNotice({ title: 'Could not import', message: 'That file could not be read.', error: true }) }
             setHealthBusy(false)
           }
           rd.readAsText(f)
@@ -3375,63 +3316,34 @@ function CycleSettings ({ onClose, onSaved, onFlower, scrollTo, onScrolled, them
         input.click()
         return // the picker is async; busy clears in onload
       }
-    } catch { setHealthMsg({ text: 'That import could not be completed.', tone: 'error' }) }
+    } catch { setNotice({ title: 'Could not import', message: 'That import could not be completed.', error: true }) }
     setHealthBusy(false)
   }
   const doExport = async () => {
+    const pw = exportPw.trim()
+    if (exportPw && pw.length < MIN_BACKUP_PASSWORD) { setNotice({ title: 'Password too short', message: `Use ${MIN_BACKUP_PASSWORD} characters or more, or leave it empty to save without a password. Spaces at the start and end do not count.`, error: true }); return }
+    if (pw !== exportPw2.trim()) { setNotice({ title: 'Passwords are different', message: 'Type the same password in both fields.', error: true }); return }
     try {
-      const pw = exportPw.trim()
       const data = await call('export:data', pw ? { password: pw } : {})
       const json = JSON.stringify(data, null, 2)
-      const encrypted = !!data.enc
-      const fname = encrypted ? 'pearpetal-backup-encrypted.json' : 'pearpetal-backup.json'
+      const filename = `pearpetal-backup-${pw ? 'encrypted-' : ''}${fileStamp()}.json`
+      let where = ''
       if (inShell) {
-        const r = await call('shell:export', { filename: fname, json })
-        if (r && r.canceled) { setDataMsg({ text: 'Export canceled.', tone: 'muted' }); return }
-        setDataMsg(null)
-        const dest = r && r.folder ? ` to ${r.folder}` : ''
-        setSuccessModal({
-          title: encrypted ? 'Encrypted backup saved' : 'Backup saved',
-          message: encrypted
-            ? `Your encrypted backup was saved${dest || ' successfully'}. Keep its password safe: it cannot be recovered.`
-            : (dest ? `Your backup was saved${dest}.` : 'Your backup was saved successfully.'),
-        })
+        const r = await call('shell:export', { filename, json })
+        if (r?.canceled) return
+        if (!r?.ok) { setNotice({ title: 'Backup not saved', message: 'The file could not be saved there. Your older backups were not changed. Try again, or choose another folder.', error: true }); return }
+        if (r.folder) where = ` to ${r.folder}`
       } else {
         const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }))
-        const a = document.createElement('a'); a.href = url; a.download = fname; a.click(); URL.revokeObjectURL(url)
-        setDataMsg(null)
-        setSuccessModal({
-          title: encrypted ? 'Encrypted backup exported' : 'Backup exported',
-          message: encrypted ? 'Your encrypted backup file was downloaded.' : `Your backup with ${data.days.length} ${data.days.length === 1 ? 'day' : 'days'} was downloaded.`,
-        })
+        const a = document.createElement('a'); a.href = url; a.download = filename; a.click(); URL.revokeObjectURL(url)
       }
+      setExportPw(''); setExportPw2(''); setShowPw(false)
+      setNotice({
+        title: pw ? 'Encrypted backup saved' : 'Backup saved',
+        message: `Your backup was saved${where} and checked.${pw ? ' Keep its password safe: it cannot be recovered.' : ''}`,
+      })
       haptic('success')
-    } catch (e) { setDataMsg(/not unlocked/.test(e?.message) ? { text: 'Export canceled.', tone: 'muted' } : { text: 'Export failed. Please try again.', tone: 'error' }) }
-  }
-  // Import succeeded: clear any stale message, surface the success modal, refresh.
-  const finishImport = (r) => {
-    const dayN = r.days === 1 ? '1 day' : `${r.days} days`
-    const perN = r.periods === 1 ? '1 period' : `${r.periods} periods`
-    setDataMsg(null); setSuccessModal({ title: 'Backup imported', message: `${dayN} and ${perN} were merged into your log.` }); haptic('success'); onSaved && onSaved()
-  }
-  const applyImport = async (json) => {
-    let parsed
-    try { parsed = JSON.parse(json) } catch { setDataMsg({ text: 'That file could not be read. Choose a valid PearPetal backup.', tone: 'error' }); return }
-    // Encrypted backups need a password: stash the wrapper and prompt for it.
-    if (parsed && parsed.enc) { setPendingImport(parsed); return }
-    try { const r = await call('import:data', { data: parsed }); finishImport(r) } catch (e) { setDataMsg({ text: friendlyImportError(e), tone: 'error' }) }
-  }
-  // Decrypt + import a stashed encrypted backup once the user enters its password.
-  // Wrong password keeps the sheet open (throws so the sheet shows a friendly error).
-  const submitEncryptedImport = async (pw) => {
-    const r = await call('import:data', { data: pendingImport, password: pw })
-    setPendingImport(null); finishImport(r)
-  }
-  const doImport = async () => {
-    if (inShell) { try { const r = await call('shell:import'); if (r && r.json) applyImport(r.json) } catch { setDataMsg({ text: 'Could not open that file. Please try again.', tone: 'error' }) } return }
-    const input = document.createElement('input'); input.type = 'file'; input.accept = 'application/json,.json'
-    input.onchange = () => { const f = input.files && input.files[0]; if (!f) return; const rd = new FileReader(); rd.onload = () => applyImport(String(rd.result)); rd.readAsText(f) }
-    input.click()
+    } catch (e) { if (!/not unlocked/.test(e?.message)) setNotice({ title: 'Backup not saved', message: 'Something went wrong. Your older backups were not changed. Please try again.', error: true }) }
   }
   const Stepper = ({ label, value, def, min, max, field }) => (
     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
@@ -3506,42 +3418,31 @@ function CycleSettings ({ onClose, onSaved, onFlower, scrollTo, onScrolled, them
       <SectionLabel>Your data</SectionLabel>
       {dlEnabled && <OldCopyNotice />}
       {dlEnabled && <DevicesCard show={scrollTo === 'devices'} />}
-      {dlEnabled && <RecoveryPhraseCard />}
       {/* With the data: a seeder holds a copy of the log, so it sits where people
           look to see what leaves the phone. */}
       <SeederCard />
       <CollapsibleCard title='Backup & restore' icon={Database} open={openSection.data} onToggle={() => toggleSection('data')}>
-        <div style={{ color: colors.text.muted, fontSize: 12 }}>Your phone's own backup (iCloud or Google) does <strong style={{ color: colors.text.secondary, fontWeight: 500 }}>not</strong> include your cycle log. That is deliberate: it keeps your log off servers you do not control. A backup you make here is how you keep a copy, and you choose where it goes. A new phone starts empty: link it under Your devices, or import a backup there, before you reset the old one.</div>
-        <input
-          type='password'
-          value={exportPw}
-          onChange={(e) => setExportPw(e.target.value)}
-          placeholder='Backup password (optional)'
-          autoComplete='new-password'
-          style={{ background: colors.surface.input, color: colors.text.primary, border: `1px solid ${colors.border}`, borderRadius: radius.md, padding: '8px 12px', fontSize: 14 }}
-        />
-        <div style={{ display: 'flex', gap: spacing.sm }}>
-          <Btn onClick={doExport} style={{ flex: 1 }}>Export</Btn>
-          <Btn kind='ghost' onClick={doImport} style={{ flex: 1 }}>Import</Btn>
-        </div>
-        <div style={{ color: colors.text.muted, fontSize: 11 }}>Set a password to save an <strong style={{ color: colors.text.secondary, fontWeight: 500 }}>encrypted</strong> backup; leave it blank for a plain file. Either way the file only leaves your device if you share it, so keep it somewhere private. Import merges a backup into your log and will ask for the password if the file is encrypted. A forgotten password cannot be recovered.</div>
-        {dataMsg && <div style={{ color: dataMsg.tone === 'error' ? colors.error : dataMsg.tone === 'muted' ? colors.text.muted : colors.success, fontSize: 13 }}>{dataMsg.text}</div>}
-        <div style={{ borderTop: `1px solid ${colors.divider}`, paddingTop: spacing.md, display: 'flex', flexDirection: 'column', gap: spacing.sm }}>
-          <div style={{ color: colors.text.secondary, fontSize: 14 }}>Bring in from another app</div>
-          <div style={{ color: colors.text.muted, fontSize: 11 }}>Have temperatures or period days recorded in another app? Export them there, then pick that file here. It only fills gaps: anything you entered in PearPetal is never changed, and nothing is sent anywhere.</div>
-          <Btn kind='ghost' onClick={doHealthImport} disabled={healthBusy}>{healthBusy ? 'Reading...' : 'Import from a file'}</Btn>
-          {appleHealth && <Btn kind='ghost' onClick={doAppleImport} disabled={healthBusy}>{healthBusy ? 'Reading...' : 'Import from Apple Health'}</Btn>}
-          {healthMsg && (
-            <div onClick={() => setHealthMsg(null)} style={{ display: 'flex', alignItems: 'flex-start', gap: spacing.sm, background: colors.surface.input, border: `1px solid ${colors.border}`, borderRadius: radius.md, padding: `${spacing.sm}px ${spacing.md}px`, cursor: 'pointer' }}>
-              <span style={{ flex: 1, color: healthMsg.tone === 'error' ? colors.error : colors.text.secondary, fontSize: 13 }}>{healthMsg.text}</span>
-              <span aria-label='Dismiss' style={{ color: colors.text.muted, fontSize: 13, lineHeight: 1.2 }}>✕</span>
-            </div>
-          )}
+        <div className='readable' style={{ display: 'flex', flexDirection: 'column', gap: spacing.sm }}>
+          <div style={{ color: colors.text.muted, fontSize: 12 }}>Your phone's own backup (iCloud or Google) does <strong style={{ color: colors.text.secondary, fontWeight: 500 }}>not</strong> include your cycle log. That is deliberate: it keeps your log off servers you do not control. A backup you make here is how you keep a copy, and you choose where it goes. A new phone starts empty: link it under Your devices, or import a backup there, before you reset the old one.</div>
+          <PasswordField label='Backup password (optional)' value={exportPw} onChange={setExportPw} show={showPw} onShow={setShowPw} autoComplete='new-password' />
+          {exportPw && <PasswordField label='Repeat the password' value={exportPw2} onChange={setExportPw2} show={showPw} autoComplete='new-password' />}
+          {exportPw && <div style={{ color: colors.text.muted, fontSize: 12 }}>{MIN_BACKUP_PASSWORD} characters or more. A forgotten password cannot be recovered.</div>}
+          <div style={{ display: 'flex', gap: spacing.sm }}>
+            <Btn onClick={doExport} style={{ flex: 1, minHeight: 44 }}>Export</Btn>
+            <Btn kind='ghost' onClick={restore.pick} style={{ flex: 1, minHeight: 44 }}>Import</Btn>
+          </div>
+          <div style={{ color: colors.text.muted, fontSize: 12 }}>Set a password to save an <strong style={{ color: colors.text.secondary, fontWeight: 500 }}>encrypted</strong> backup; leave it blank for a plain file. Every backup is a new file with the date in its name, so older ones stay as they are. Keep the file somewhere private. Import adds what is missing here and asks before it replaces anything.</div>
+          <div style={{ borderTop: `1px solid ${colors.divider}`, paddingTop: spacing.md, display: 'flex', flexDirection: 'column', gap: spacing.sm }}>
+            <div style={{ color: colors.text.secondary, fontSize: 14 }}>Bring in from another app</div>
+            <div style={{ color: colors.text.muted, fontSize: 12 }}>Have temperatures or period days recorded in another app? Export them there, then pick that file here. It only fills gaps: anything you entered in PearPetal is never changed, and nothing is sent anywhere.</div>
+            <Btn kind='ghost' onClick={doHealthImport} disabled={healthBusy} style={{ minHeight: 44 }}>{healthBusy ? 'Reading...' : 'Import from a file'}</Btn>
+            {appleHealth && <Btn kind='ghost' onClick={doAppleImport} disabled={healthBusy} style={{ minHeight: 44 }}>{healthBusy ? 'Reading...' : 'Import from Apple Health'}</Btn>}
+          </div>
         </div>
       </CollapsibleCard>
       <EraseEverythingCard onBackup={() => setOpenSection((o) => ({ ...o, data: true }))} onErased={onErased} />
-      {pendingImport && <ImportPasswordSheet onSubmit={submitEncryptedImport} onClose={() => setPendingImport(null)} />}
-      {successModal && <BackupSuccessModal title={successModal.title} message={successModal.message} onClose={() => setSuccessModal(null)} />}
+      {restore.ui}
+      {notice && <Popup title={notice.title} text={notice.message} error={notice.error} onClose={() => setNotice(null)} />}
     </div>
   )
 }
@@ -3552,59 +3453,181 @@ function CycleSettings ({ onClose, onSaved, onFlower, scrollTo, onScrolled, them
 // than surfacing any raw/technical text.
 function friendlyImportError (e) {
   const m = (e && e.message) || String(e || '')
-  if (m.includes('wrong password')) return "That password didn't work. Please try again."
-  if (m.includes('password required')) return 'This backup is encrypted. Enter its password to import.'
-  if (m.includes('corrupt backup') || m.includes('unsupported backup format')) return "This file couldn't be read. It may be damaged or not a PearPetal backup."
-  if (m.includes('not a PearPetal export')) return "This doesn't look like a PearPetal backup file."
-  return 'Import failed. Please try again with a valid backup file.'
+  if (m.includes('wrong password')) return { title: 'Wrong password', message: 'This password does not open the backup. Check it and try again.' }
+  if (m.includes('corrupt backup') || m.includes('unsupported backup format')) return { title: 'Could not open the backup', message: 'The file may be damaged, or it is not a PearPetal backup.' }
+  if (m.includes('not a PearPetal export')) return { title: 'Not a PearPetal backup', message: 'Choose a file that PearPetal saved. Its name starts with pearpetal-backup.' }
+  if (m.includes('backup too large')) return { title: 'File too large', message: 'This file is much larger than a PearPetal backup can be, so it was not opened.' }
+  return { title: 'Import failed', message: 'Please try again with a PearPetal backup file.' }
 }
 
-// Prominent confirmation for a successful backup export or import. A centered
-// modal (not the small inline line) so the user clearly sees the result.
-function BackupSuccessModal ({ title, message, onClose }) {
-  useBackHandler(true, onClose)
+// What an import did, for the pop-up after it.
+function importResult (r) {
+  const n = (k, one) => `${k} ${one}${k === 1 ? '' : 's'}`
+  const kept = r.clash === 'mine' ? ' Where the two differed, your own entries were kept.' : r.clash === 'backup' ? ' Where the two differed, the backup was used.' : ''
+  const what = [r.days && n(r.days, 'day'), r.periods && n(r.periods, 'period')].filter(Boolean)
+  if (what.length) return { title: 'Backup imported', message: `${what.join(' and ')} ${r.days + r.periods === 1 ? 'was' : 'were'} added or updated.${kept}` }
+  if (r.settings || r.profile) return { title: 'Backup imported', message: `Your settings were updated. All days and periods were already in your log.${kept}` }
+  return { title: 'Nothing new to add', message: kept ? 'Your own entries were kept, and there was nothing else to add.' : 'Everything in this backup is already in your log.' }
+}
+
+const MIN_BACKUP_PASSWORD = 8 // the engine checks it too
+const MAX_BACKUP_BYTES = 20 * 1024 * 1024 // same as in app/index.tsx
+// "2026-12-30-1405", for a file name.
+function fileStamp () {
+  const d = new Date(); const p = (x) => String(x).padStart(2, '0')
+  return `${todayIso()}-${p(d.getHours())}${p(d.getMinutes())}`
+}
+
+// Importing a backup, the same from Settings and during setup: pick a file, ask for
+// its password, ask what to keep where it differs from this phone. Put `ui` on the
+// screen and call pick() to begin; onDone gets what import:data answered.
+function useBackupImport (onDone) {
+  const [locked, setLocked] = useState(null) // an encrypted file, waiting for its password
+  const [ask, setAsk] = useState(null) // { data, password, clashes }
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState(null)
+  const [slow, setSlow] = useState(false) // only a long import gets a pop-up of its own
+  useEffect(() => { if (!busy) { setSlow(false); return undefined } const t = setTimeout(() => setSlow(true), 1000); return () => clearTimeout(t) }, [busy])
+  const run = async (data, password, clash) => {
+    setBusy(true)
+    try {
+      const r = await call('import:data', { data, password, clash })
+      setLocked(null); setAsk(r.clashes ? { data, password, clashes: r.clashes } : null)
+      if (!r.clashes) await onDone(r)
+    } catch (e) { haptic('warn'); setError(friendlyImportError(e)) } finally { setBusy(false) }
+  }
+  const open = (r) => {
+    if (r?.tooLarge) { setError(friendlyImportError('backup too large')); return }
+    if (!r?.json) return
+    let data
+    try { data = JSON.parse(r.json) } catch { setError(friendlyImportError('corrupt backup')); return }
+    if (data?.enc) setLocked(data); else run(data)
+  }
+  const pick = async () => {
+    if (typeof window !== 'undefined' && window.ReactNativeWebView) {
+      try { open(await call('shell:import')) } catch { setError(friendlyImportError('corrupt backup')) }
+      return
+    }
+    const input = document.createElement('input'); input.type = 'file'; input.accept = 'application/json,.json'
+    input.onchange = async () => { const f = input.files && input.files[0]; if (f) open(f.size > MAX_BACKUP_BYTES ? { tooLarge: true } : { json: await f.text() }) }
+    input.click()
+  }
+  const ui = (
+    <>
+      {locked && <ImportPasswordSheet busy={busy} onSubmit={(pw) => run(locked, pw)} onClose={() => setLocked(null)} />}
+      {ask && !slow && <ImportClash clashes={ask.clashes} busy={busy} onSubmit={(clash) => run(ask.data, ask.password, clash)} onClose={() => setAsk(null)} />}
+      {slow && <Popup title='Importing your backup' text='This can take a minute for a long log.' busy />}
+      {error && <Popup title={error.title} text={error.message} error onClose={() => setError(null)} />}
+    </>
+  )
+  return { pick, ui }
+}
+
+// Asked when a day, a period or a setting is not the same in the backup and here.
+function ImportClash ({ clashes, busy, onSubmit, onClose }) {
+  const [keep, setKeep] = useState('mine')
+  const n = (k, one) => k ? `${k} ${one}${k === 1 ? '' : 's'}` : null
+  const what = [n(clashes.days, 'day'), n(clashes.periods, 'period'), n(clashes.settings, 'setting'), clashes.name && 'your name', clashes.picture && 'your picture'].filter(Boolean)
+  const list = what.length > 1 ? `${what.slice(0, -1).join(', ')} and ${what[what.length - 1]}` : what[0]
+  const single = what.length === 1 && (clashes.name || clashes.picture || [clashes.days, clashes.periods, clashes.settings].includes(1))
+  const option = (k, label, sub) => (
+    <button role='radio' aria-checked={keep === k} onClick={() => { haptic('light'); setKeep(k) }} style={{ display: 'flex', alignItems: 'center', gap: spacing.md, minHeight: 44, width: '100%', textAlign: 'left', background: colors.surface.input, border: `1px solid ${keep === k ? colors.primary : colors.edge}`, borderRadius: radius.md, padding: `${spacing.sm}px ${spacing.md}px`, color: colors.text.primary }}>
+      <span style={{ flexShrink: 0, width: 20, height: 20, borderRadius: '50%', border: `2px solid ${keep === k ? colors.primary : colors.edge}`, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+        {keep === k && <span style={{ width: 10, height: 10, borderRadius: '50%', background: colors.primary }} />}
+      </span>
+      <span><span style={{ display: 'block', fontSize: 15, fontWeight: 500 }}>{label}</span><span style={{ display: 'block', fontSize: 12, color: colors.text.secondary }}>{sub}</span></span>
+    </button>
+  )
   return (
-    <div style={{ position: 'fixed', inset: 0, zIndex: 70, background: 'rgba(0,0,0,0.75)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: spacing.xl }}>
-      <div style={{ background: colors.surface.card, border: `1px solid ${colors.border}`, borderRadius: radius.xl, padding: spacing.xl, maxWidth: 360, width: '100%', textAlign: 'center', display: 'flex', flexDirection: 'column', gap: spacing.sm, alignItems: 'center' }}>
-        <CheckCircle size={48} weight='fill' color={colors.success} />
-        <div style={{ fontSize: 20, fontWeight: 600, color: colors.text.primary }}>{title}</div>
-        <div style={{ color: colors.text.secondary, fontSize: 14, lineHeight: 1.5, marginBottom: spacing.sm }}>{message}</div>
-        <Btn onClick={onClose} style={{ width: '100%' }}>Done</Btn>
+    <Popup title='Which entries do you want to keep?' busy={busy} confirmLabel='Import' onConfirm={() => onSubmit(keep)} onClose={onClose}
+      text={`${list[0].toUpperCase()}${list.slice(1)} ${single ? 'is' : 'are'} different in this backup and on this phone. Everything that is only in the backup is added too.`}>
+      <div role='radiogroup' aria-label='Which entries to keep' style={{ display: 'flex', flexDirection: 'column', gap: spacing.sm }}>
+        {option('mine', 'Keep mine', 'What is on this phone stays as it is.')}
+        {option('backup', 'Use the backup', 'It replaces what is different on this phone.')}
       </div>
+    </Popup>
+  )
+}
+
+// The one kind of pop-up (DESIGN-RULES.md, 9 and 10): a centered card with a title,
+// centered text and one button, or two of equal size with Cancel on the left. Esc,
+// Back and Cancel do the same, Tab stays inside, and focus returns to where it was.
+function Popup ({ title, text, error, busy = false, confirmLabel, onConfirm, onClose, children }) {
+  const box = useRef(null)
+  const close = useRef(null); close.current = () => { if (!busy && onClose) onClose() }
+  const id = useId()
+  useBackHandler(true, () => close.current())
+  useEffect(() => {
+    const before = document.activeElement
+    box.current?.focus()
+    const onKey = (e) => {
+      if (!box.current || [...document.querySelectorAll('[data-popup]')].pop() !== box.current) return
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close.current() }
+      if (e.key !== 'Tab') return
+      const all = [...box.current.querySelectorAll('button:not(:disabled)')]
+      const at = all.indexOf(document.activeElement)
+      if (!all.length || (e.shiftKey ? at <= 0 : at === all.length - 1 || at < 0)) { e.preventDefault(); (e.shiftKey ? all[all.length - 1] : all[0])?.focus() }
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => { window.removeEventListener('keydown', onKey, true); if (before?.isConnected && before !== document.body) before.focus() }
+  }, [])
+  return createPortal(
+    <div className='readable' style={{ position: 'fixed', inset: 0, zIndex: 80, background: 'rgba(0,0,0,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: spacing.lg }}>
+      <div ref={box} data-popup tabIndex={-1} role={error ? 'alertdialog' : 'dialog'} aria-modal='true' aria-labelledby={id + 't'} aria-describedby={id + 'd'} style={{ ...card, outline: 'none', maxWidth: 400, width: '100%', maxHeight: '100%', overflowY: 'auto', textAlign: 'center', display: 'flex', flexDirection: 'column', gap: spacing.md }}>
+        {busy
+          ? <span style={{ width: 28, height: 28, margin: '0 auto', borderRadius: '50%', border: `3px solid ${colors.border}`, borderTopColor: colors.primary, animation: 'pearpetal-spin 0.8s linear infinite' }} />
+          : !onConfirm && (error ? <WarningCircle size={40} weight='fill' color={colors.error} style={{ margin: '0 auto' }} /> : <CheckCircle size={40} weight='fill' color={colors.success} style={{ margin: '0 auto' }} />)}
+        <div id={id + 't'} style={{ color: colors.text.primary, fontSize: 18, fontWeight: 600 }}>{title}</div>
+        {text && <div id={id + 'd'} style={{ color: colors.text.secondary, fontSize: 14, lineHeight: 1.5 }}>{text}</div>}
+        {children}
+        {onClose && (
+          <div style={{ display: 'flex', gap: spacing.sm }}>
+            <Btn kind={onConfirm ? 'ghost' : 'primary'} disabled={busy} onClick={() => close.current()} style={{ flex: 1, minHeight: 44 }}>{onConfirm ? 'Cancel' : 'OK'}</Btn>
+            {onConfirm && <Btn disabled={busy} onClick={onConfirm} style={{ flex: 1, minHeight: 44 }}>{confirmLabel}</Btn>}
+          </div>
+        )}
+      </div>
+    </div>,
+    document.body
+  )
+}
+
+// A password field with its own Show button. Two fields can share one: only the field
+// that gets onShow has the button.
+function PasswordField ({ label, value, onChange, show, onShow, onEnter, ...rest }) {
+  return (
+    <div style={{ position: 'relative' }}>
+      <input
+        type={show ? 'text' : 'password'} aria-label={label} placeholder={label} value={value}
+        onChange={(e) => onChange(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && onEnter) onEnter() }}
+        autoCapitalize='none' autoCorrect='off' spellCheck={false} {...rest}
+        style={{ width: '100%', minHeight: 44, background: colors.surface.input, color: colors.text.primary, border: `1px solid ${colors.edge}`, borderRadius: radius.md, padding: `10px ${onShow ? 52 : 12}px 10px 12px`, fontSize: 16 }}
+      />
+      {onShow && (
+        <button type='button' aria-label={show ? 'Hide password' : 'Show password'} onClick={() => { haptic('light'); onShow(!show) }} style={{ position: 'absolute', right: 0, top: 0, width: 48, height: '100%', minHeight: 44, background: 'none', border: 'none', color: colors.text.secondary, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+          {show ? <EyeSlash size={20} /> : <Eye size={20} />}
+        </button>
+      )}
     </div>
   )
 }
 
-// Password prompt for importing an encrypted backup. Kept open on a wrong
-// password (onSubmit throws), showing the error inline, so no partial import.
-function ImportPasswordSheet ({ onSubmit, onClose }) {
+// Password prompt for importing an encrypted backup. It stays open on a wrong
+// password; the pop-up over it says so.
+function ImportPasswordSheet ({ busy, onSubmit, onClose }) {
   const [pw, setPw] = useState('')
-  const [err, setErr] = useState('')
-  const [busy, setBusy] = useState(false)
-  const go = async () => {
-    if (!pw || busy) return
-    setBusy(true); setErr('')
-    try { await onSubmit(pw) } catch (e) { setErr(friendlyImportError(e)); haptic('warn') } finally { setBusy(false) }
-  }
+  const [show, setShow] = useState(false)
+  const go = () => { if (pw && !busy) onSubmit(pw) }
   return (
-    <BottomSheet onClose={onClose}>
+    <BottomSheet onClose={onClose} locked={busy}>
       {(close) => (
-        <>
+        <div className='readable' onKeyDown={(e) => { if (e.key === 'Escape') close() }} style={{ display: 'flex', flexDirection: 'column', gap: spacing.md }}>
           <div style={{ fontSize: 16, fontWeight: 600, textAlign: 'center' }}>Encrypted backup</div>
           <div style={{ color: colors.text.secondary, fontSize: 14, textAlign: 'center' }}>Enter the password this backup was saved with.</div>
-          <input
-            type='password'
-            value={pw}
-            autoFocus
-            onChange={(e) => { setPw(e.target.value); setErr('') }}
-            onKeyDown={(e) => { if (e.key === 'Enter') go() }}
-            placeholder='Backup password'
-            style={{ background: colors.surface.input, color: colors.text.primary, border: `1px solid ${err ? colors.error : colors.border}`, borderRadius: radius.md, padding: '10px 12px', fontSize: 15 }}
-          />
-          {err && <div style={{ color: colors.error, fontSize: 13, textAlign: 'center' }}>{err}</div>}
-          <Btn onClick={go} disabled={!pw || busy}>{busy ? 'Decrypting…' : 'Import'}</Btn>
-          <Btn kind='ghost' onClick={close}>Cancel</Btn>
-        </>
+          <PasswordField label='Backup password' value={pw} onChange={setPw} show={show} onShow={setShow} onEnter={go} autoFocus autoComplete='off' />
+          <Btn onClick={go} disabled={!pw || busy} style={{ minHeight: 44 }}>{busy ? 'Opening...' : 'Import'}</Btn>
+          <Btn kind='ghost' onClick={close} disabled={busy} style={{ minHeight: 44 }}>Cancel</Btn>
+        </div>
       )}
     </BottomSheet>
   )

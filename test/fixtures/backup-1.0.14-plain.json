@@ -1,0 +1,79 @@
+{
+  "app": "pearpetal",
+  "version": 1,
+  "exportedAt": 1798656171779,
+  "days": [
+    {
+      "date": "2026-08-01",
+      "flow": "medium"
+    },
+    {
+      "date": "2026-08-02",
+      "flow": "heavy",
+      "symptoms": [
+        "cramps"
+      ],
+      "mood": [
+        "calm"
+      ],
+      "notes": "Ouch",
+      "bbt": 36.4
+    },
+    {
+      "date": "2026-08-03",
+      "flow": "medium"
+    },
+    {
+      "date": "2026-08-04",
+      "flow": "medium"
+    },
+    {
+      "date": "2026-08-14",
+      "symptoms": [
+        "headache"
+      ]
+    },
+    {
+      "date": "2026-08-29",
+      "flow": "medium"
+    },
+    {
+      "date": "2026-08-30",
+      "flow": "medium"
+    },
+    {
+      "date": "2026-08-31",
+      "flow": "medium"
+    },
+    {
+      "date": "2026-09-01",
+      "flow": "medium"
+    },
+    {
+      "date": "2026-09-02",
+      "flow": "medium"
+    }
+  ],
+  "periods": [
+    {
+      "start": "2026-08-01",
+      "end": "2026-08-04"
+    },
+    {
+      "start": "2026-08-29",
+      "end": "2026-09-02"
+    }
+  ],
+  "prefs": {
+    "avgCycleLength": 30,
+    "goal": "avoid",
+    "flower": "lotus",
+    "conditions": [
+      "pcos"
+    ]
+  },
+  "profile": {
+    "displayName": "Ada",
+    "avatar": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+  }
+}

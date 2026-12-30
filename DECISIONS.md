@@ -2,6 +2,34 @@
 
 Append-only, newest on top. Per Constitution §4.
 
+## 2026-12-30 - Backups: new files, questions and limits
+Tier: T2 (the backup format does not change)
+Context: saving, checking and importing a backup should never damage an older backup or
+the log on the phone.
+Choice:
+- **Every export is a new file** with date and time in its name. The app never opens a file
+  that is already there. It reads the new file back and removes only that one if it is
+  not the same. iPhones ask for a folder for this, like Android: the share sheet does
+  not say where a file went.
+- **Import adds what is missing and asks before it replaces**: `import:data` answers with
+  what differs and writes nothing until it gets `clash: 'mine' | 'backup'`. A day that was
+  removed here and is in the backup comes back.
+- **New passwords need 8 characters.** Any password opens an older file. Spaces at the ends
+  never count, because every version left them out when saving.
+- **Limits**: 20 MB and 20,000 entries. 40 years with a note every day is about 12 MB
+  and 15,000 entries. A file cannot ask for more password work than the app itself uses.
+  Tried on an Android emulator with 4 GB: 50,000 entries needed 1.8 GB of memory and more
+  than 200 seconds. With 50 MB in the log the app could no longer load its days within
+  its 20 second limit, with 18 MB it took 9 seconds.
+- **Rows are written in groups** of 100 (`putAll`), about four times faster.
+- **Files of other health apps** have no such limit when they are Apple Health exports.
+  They are read in pieces and only the needed lines are kept.
+- **The recovery phrase card is gone** until a screen accepts the words. The phrase stays
+  stored.
+Alternatives: a stronger password preset. It needs 256 MB, and that can close the app on
+an older phone.
+Verified: files made by 1.0.14 are in `test/fixtures`, and 1.0.14 opens new ones.
+
 ## 2026-12-30 - When bleeding counts as a new period
 Tier: T2
 Context: every bleeding day without one the day before started a cycle, so a light day
