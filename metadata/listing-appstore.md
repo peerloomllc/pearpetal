@@ -61,7 +61,7 @@ KEY FEATURES
 
 HOW IT WORKS
 
-PearPetal uses peer-to-peer technology powered by Hypercore Protocol. Your own devices - and a partner you have shared with - find each other and sync directly, device to device, with no middleman. All sync traffic is encrypted end to end, and every entry is cryptographically signed by the device that wrote it.
+PearPetal uses peer-to-peer technology powered by Hypercore Protocol. Your own devices - and a partner you have shared with - find each other and sync directly, device to device. On networks where a direct connection cannot be made, the connection can fall back to the PeerLoom relay, which forwards the encrypted traffic without being able to read it. All sync traffic is encrypted end to end, and every entry is cryptographically signed by the device that wrote it.
 
 The privacy boundary is structural, not a promise. Your full private log and anything you share with a partner live in two separate, separately-encrypted stores. The private log replicates only across your own devices. A partner share carries only the slice you consent to, written by you and read-only for your partner. Predictions are computed on your device and leave it only as part of a share you create: every share includes the next period date, and the Fertility and Full shares add the fertile window and ovulation estimate. Ending a share takes it off your partner's screen once their app connects.
 
@@ -70,7 +70,6 @@ PRIVACY
 - No accounts or sign-up required
 - No analytics, tracking, or telemetry
 - No third-party SDKs
-- All sync traffic is end-to-end encrypted
 - Your cycle data stays on your own devices, never uploaded anywhere
 - A partner only ever sees the scope you choose and can never edit it. Anyone with the link can view a share, so send it only to people you trust
 
