@@ -15,6 +15,8 @@ const FLOW_VALUES = new Set(['spotting', 'light', 'medium', 'heavy'])
 const BLEEDING_FLOWS = new Set(['light', 'medium', 'heavy'])
 
 const DEFAULT_CYCLE_LEN = 28
+const MIN_CYCLE_LEN = 21 // the range of lengths a prediction uses
+const MAX_CYCLE_LEN = 60
 const DEFAULT_PERIOD_LEN = 5
 const DEFAULT_LUTEAL_LEN = 14
 const FERTILE_PRE = 5   // fertile window opens 5 days before ovulation
@@ -44,13 +46,46 @@ function median (nums) {
 }
 function clamp (n, lo, hi) { return (typeof n === 'number' && Number.isFinite(n)) ? Math.max(lo, Math.min(hi, Math.round(n))) : null }
 
-// Cycle starts from explicit period rows plus inferred starts (a bleeding day
-// whose day-before was not bleeding). Sorted ascending, de-duped.
+// Runs of bleeding days, oldest first. Up to two days without a log do not end a
+// run: a forgotten day is not a new period.
+const MAX_BLEED_STEP = 3
+function bleeds (dayRows) {
+  const days = [...new Set(dayRows.filter((d) => BLEEDING_FLOWS.has(d.flow)).map((d) => d.date))].sort()
+  const out = []
+  for (const d of days) {
+    const last = out[out.length - 1]
+    if (last && diffDays(last.end, d) <= MAX_BLEED_STEP) { last.end = d; last.days++ } else out.push({ start: d, end: d, days: 1 })
+  }
+  return out
+}
+
+// The last bleeding day of the run (from bleeds()) that `start` belongs to.
+function bleedEnd (runs, start) {
+  const run = runs.find((b) => b.start <= start && b.end >= start)
+  return run ? run.end : start
+}
+
+// Cycle starts, ascending: every period she logged, plus the runs of bleeding days
+// that look like one. A run counts at once from 21 days after the last start, and
+// from 15 days on once it has three bleeding days. A shorter or earlier run is a
+// bleed in the middle of the cycle, unless it is at least as long as the run
+// before it: then that earlier one was not the period.
 function cycleStarts (dayRows, periodRows) {
-  const bleeding = new Set(dayRows.filter((d) => BLEEDING_FLOWS.has(d.flow)).map((d) => d.date))
-  const startSet = new Set(periodRows.map((p) => p.start))
-  for (const d of bleeding) if (!bleeding.has(addDays(d, -1))) startSet.add(d)
-  return [...startSet].sort()
+  const runs = bleeds(dayRows)
+  const logged = [...new Set(periodRows.map((p) => p.start))].map((start) => {
+    const run = runs.find((b) => b.start <= start && b.end >= start)
+    return { start, logged: true, days: run ? diffDays(start, run.end) + 1 : 1, run }
+  })
+  const taken = new Set(logged.map((c) => c.run))
+  const all = [...logged, ...runs.filter((b) => !taken.has(b))].sort((a, b) => a.start.localeCompare(b.start))
+  const out = []
+  for (const c of all) {
+    const last = out[out.length - 1]
+    const since = last ? diffDays(last.start, c.start) : Infinity
+    if (since < 15 && !last.logged && c.days > 1 && c.days >= last.days) out[out.length - 1] = c
+    else if (c.logged || since >= 21 || (since >= 15 && c.days >= 3)) out.push(c)
+  }
+  return out.map((c) => c.start)
 }
 
 // Estimate ovulation for the current cycle from a sustained BBT rise. Returns the
@@ -95,9 +130,10 @@ function projectionFromRows (dayRows, periodRows, opts = {}) {
   // cycle); fall back to the user's pref, then the default.
   const gaps = []
   for (let i = 1; i < starts.length; i++) gaps.push(diffDays(starts[i - 1], starts[i]))
-  const usable = gaps.filter((g) => g >= 15 && g <= 60).slice(-6)
-  let cycleLen = usable.length ? median(usable) : (clamp(prefs.avgCycleLength, 21, 45) || DEFAULT_CYCLE_LEN)
-  cycleLen = Math.max(21, Math.min(45, cycleLen))
+  const usable = gaps.filter((g) => g >= 15 && g <= MAX_CYCLE_LEN).slice(-6)
+  let cycleLen = usable.length ? median(usable) : (clamp(prefs.avgCycleLength, MIN_CYCLE_LEN, MAX_CYCLE_LEN) || DEFAULT_CYCLE_LEN)
+  const raised = cycleLen < MIN_CYCLE_LEN
+  cycleLen = Math.max(MIN_CYCLE_LEN, Math.min(MAX_CYCLE_LEN, cycleLen))
 
   // Always counted from the last period she LOGGED. When the expected date passes
   // with nothing logged the period is late: the count goes on, and nothing is
@@ -121,6 +157,10 @@ function projectionFromRows (dayRows, periodRows, opts = {}) {
   else if (usable.length >= 3 && spread != null && spread <= 4) confidence = 'high'
   else if (usable.length >= 1) confidence = 'medium'
   else confidence = 'low' // one start, defaults used
+  // One long gap can just as well be a period she did not log, and a length raised
+  // to the shortest one the app predicts is not hers.
+  if (!bbtOv && usable.length === 1 && usable[0] > 45) confidence = 'low'
+  if (!bbtOv && raised) confidence = confidence === 'high' ? 'medium' : 'low'
   // A tracked condition (PCOS, endometriosis, irregular cycles, ...) means cycles
   // vary more than the log alone shows, so never claim high confidence.
   if (uncertain && confidence === 'high') confidence = 'medium'
@@ -243,7 +283,7 @@ function pregnancyProjection (prefs = {}, todayArg) {
 }
 
 module.exports = {
-  projectionFromRows, pregnancyProjection, projectCalendar, phaseOnDate, cycleSlotOn, cycleStarts, bbtOvulation, median,
+  projectionFromRows, pregnancyProjection, projectCalendar, phaseOnDate, cycleSlotOn, cycleStarts, bleeds, bleedEnd, bbtOvulation, median,
   isoToDays, daysToIso, addDays, diffDays, todayIso,
-  FLOW_VALUES, BLEEDING_FLOWS, DEFAULT_CYCLE_LEN, DEFAULT_LUTEAL_LEN, DEFAULT_PERIOD_LEN, GESTATION_DAYS,
+  FLOW_VALUES, BLEEDING_FLOWS, DEFAULT_CYCLE_LEN, MIN_CYCLE_LEN, MAX_CYCLE_LEN, DEFAULT_LUTEAL_LEN, DEFAULT_PERIOD_LEN, GESTATION_DAYS,
 }

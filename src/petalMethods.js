@@ -16,7 +16,7 @@ const b4a = require('b4a')
 const sodium = require('sodium-universal')
 
 const { deviceKey, dayKey, periodKey, phaseKey, predictKey, summaryKey, memberKey, DEVICE_RANGE, DAY_RANGE, PERIOD_RANGE, SUMMARY_RANGE, MEMBER_RANGE } = require('./petalWire')
-const { projectionFromRows, pregnancyProjection, cycleStarts, median, addDays, diffDays, todayIso, FLOW_VALUES, BLEEDING_FLOWS, DEFAULT_PERIOD_LEN } = require('./prediction')
+const { projectionFromRows, pregnancyProjection, cycleStarts, bleeds, bleedEnd, median, addDays, diffDays, todayIso, FLOW_VALUES, BLEEDING_FLOWS, DEFAULT_PERIOD_LEN, MIN_CYCLE_LEN, MAX_CYCLE_LEN } = require('./prediction')
 const { notificationEvents } = require('./notifications')
 const { planImport } = require('./healthImport')
 const { parseHealthFile } = require('./healthFiles')
@@ -544,7 +544,7 @@ function applyPrefsPatch (cur, patch = {}) {
   const next = { ...cur }
   const has = (k) => Object.prototype.hasOwnProperty.call(patch, k)
   const num = (v, lo, hi) => (v === null ? null : (Number.isFinite(v) ? Math.max(lo, Math.min(hi, Math.round(v))) : undefined))
-  if (has('avgCycleLength')) { const v = num(patch.avgCycleLength, 21, 45); if (v !== undefined) next.avgCycleLength = v }
+  if (has('avgCycleLength')) { const v = num(patch.avgCycleLength, MIN_CYCLE_LEN, MAX_CYCLE_LEN); if (v !== undefined) next.avgCycleLength = v }
   if (has('avgPeriodLength')) { const v = num(patch.avgPeriodLength, 2, 10); if (v !== undefined) next.avgPeriodLength = v }
   if (has('lutealLength')) { const v = num(patch.lutealLength, 9, 18); if (v !== undefined) next.lutealLength = v }
   if (has('goal') && GOALS.has(patch.goal)) next.goal = patch.goal
@@ -1871,6 +1871,7 @@ const methods = {
     const periodRows = (await privRows(ctx, PERIOD_RANGE)).filter((v) => v && !v.deleted)
     const starts = cycleStarts(dayRows, periodRows) // ascending
     const bleeding = new Set(dayRows.filter((d) => BLEEDING_FLOWS.has(d.flow)).map((d) => d.date))
+    const runs = bleeds(dayRows)
     const explicitEnd = new Map(periodRows.filter((p) => p.end).map((p) => [p.start, p.end]))
 
     const cycles = []
@@ -1881,8 +1882,7 @@ const methods = {
       const length = nextStart ? diffDays(start, nextStart) : null
       // Period length: the explicit end when there is one, else the run of
       // bleeding days from the start.
-      let end = explicitEnd.get(start) || start
-      if (!explicitEnd.has(start)) while (bleeding.has(addDays(end, 1))) end = addDays(end, 1)
+      const end = explicitEnd.get(start) || bleedEnd(runs, start)
       cycles.push({
         start,
         nextStart,
@@ -1912,13 +1912,13 @@ const methods = {
       medianPeriodLength: periodLens.length ? median(periodLens) : null,
     }
     // What the DIAL actually predicts from, which is not always the same number.
-    // projectionFromRows clamps the cycle length to 21..45 before using it, so a
-    // median outside that band is capped. Both numbers are true and they mean
+    // projectionFromRows clamps the cycle length to 21..60 before using it, so a
+    // shorter median is raised. Both numbers are true and they mean
     // different things - her cycles really did run that long, and the app will not
     // project that far from thin evidence - so the screen shows hers and says when
     // the prediction is capped, rather than quietly showing one and implying the
     // other.
-    stats.predictsFrom = stats.medianLength == null ? null : Math.max(21, Math.min(45, stats.medianLength))
+    stats.predictsFrom = stats.medianLength == null ? null : Math.max(MIN_CYCLE_LEN, Math.min(MAX_CYCLE_LEN, stats.medianLength))
     return { cycles, stats }
   },
 
@@ -1986,13 +1986,15 @@ const methods = {
     // Clearing the first day of an inferred run is not enough on its own: the day
     // after it then becomes the start. Walk the whole run.
     if (!keepDays && !live) {
+      const end = bleedEnd(bleeds((await privRows(ctx, DAY_RANGE)).filter((v) => v && !v.deleted)), ns.iso)
       let d = ns.iso
       for (let i = 0; i < MAX_PERIOD_SPAN; i++) {
         const nd = normDate(d)
         const row = await privReadRow(ctx, dayKey(nd.key))
-        if (!row || row.deleted || !FLOW_VALUES.has(row.flow)) break
-        await privPut(ctx, dayKey(nd.key), { ...row, flow: null })
-        cleared++
+        if (row && !row.deleted && FLOW_VALUES.has(row.flow)) {
+          await privPut(ctx, dayKey(nd.key), { ...row, flow: null })
+          cleared++
+        } else if (d > end) break
         d = addDays(d, 1)
       }
     }
@@ -2105,15 +2107,14 @@ const methods = {
     const rows = (await privRows(ctx, PERIOD_RANGE)).filter((v) => v && !v.deleted)
     const days = (await privRows(ctx, DAY_RANGE)).filter((v) => v && !v.deleted)
     const explicit = new Set(rows.map((r) => r.start))
+    const runs = bleeds(days)
     const out = rows.map((r) => ({ ...r, inferred: false }))
     // The same derivation the projection runs, so this list and the prediction
     // cannot disagree about what counts as a start.
     for (const start of cycleStarts(days, rows)) {
       if (explicit.has(start)) continue
       // How far the bleeding actually runs, so the row can show a real span.
-      const bleeding = new Set(days.filter((d) => BLEEDING_FLOWS.has(d.flow)).map((d) => d.date))
-      let end = start
-      while (bleeding.has(addDays(end, 1))) end = addDays(end, 1)
+      const end = bleedEnd(runs, start)
       // `end` is always set for an inferred run, including a one-day one. A null end
       // means ONGOING on an explicit row, and a single logged bleeding day is not
       // an ongoing period - it read "Jul 16 - ongoing" on the TCL.

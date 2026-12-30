@@ -1786,7 +1786,7 @@ function CycleSummary ({ pred, today, flower, onSettings, onConditions, onScrub,
                 <span style={{ display: 'flex', alignItems: 'center', gap: spacing.xs, color: colors.text.primary, fontWeight: 500 }}>
                   {/* Straight from cycle:history, the same figure the history
                       screen prints. Never pred.cycleLen: it is defaulted to 28
-                      when there is nothing to average, and clamped to 21..45
+                      when there is nothing to average, and clamped to 21..60
                       before the dial uses it, so it would claim an average she
                       does not have and then contradict the screen it links to. */}
                   {historyStats?.medianLength != null ? `Usually ${historyStats.medianLength} days` : 'See them'}<CaretRight size={14} color={colors.text.muted} weight='regular' />
@@ -1822,7 +1822,7 @@ function CycleHistory ({ onClose, onEditPeriods }) {
   const dayWord = (n) => `${n} day${n === 1 ? '' : 's'}`
 
   return (
-    <div style={{ maxWidth: 460, margin: '0 auto', padding: spacing.xl, paddingTop: screenPadTop, display: 'flex', flexDirection: 'column', gap: spacing.lg }}>
+    <div className='readable' style={{ maxWidth: 460, margin: '0 auto', padding: spacing.xl, paddingTop: screenPadTop, display: 'flex', flexDirection: 'column', gap: spacing.lg }}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm }}>
         <div style={{ fontSize: 20, fontWeight: 600 }}>Your cycles</div>
         <Btn kind='ghost' onClick={onClose}>Back</Btn>
@@ -1848,13 +1848,13 @@ function CycleHistory ({ onClose, onEditPeriods }) {
           <div style={{ color: colors.text.muted, fontSize: 12, textAlign: 'center', lineHeight: 1.5 }}>
             {stats.predictsFrom != null && stats.predictsFrom !== stats.medianLength && (
               <span style={{ display: 'block', marginBottom: spacing.sm }}>
-                Predictions are worked out from {dayWord(stats.predictsFrom)} rather than {dayWord(stats.medianLength)}, because PearPetal will not project a cycle shorter than 21 days or longer than 45 from the history it has.
+                Predictions are worked out from {dayWord(stats.predictsFrom)} rather than {dayWord(stats.medianLength)}, because PearPetal does not predict cycles shorter than 21 days. Treat these dates as a rough guide.
               </span>
             )}
             {stats.regular
               ? (stats.variation === 0
-                  ? 'Every cycle you have logged has been exactly the same length. Predictions from this are as good as they get.'
-                  : `Your cycles vary by ${dayWord(stats.variation)}, which is steady. Predictions from this are as good as they get.`)
+                  ? 'Every cycle you have logged has been exactly the same length.'
+                  : `Your cycles vary by ${dayWord(stats.variation)}, which is steady.`) + (stats.predictsFrom === stats.medianLength ? ' Predictions from this are as good as they get.' : '')
               // Nought is the GOOD case, and the caution below reads as nonsense
               // against it: "Your cycles vary by 0 days. The more they vary, the
               // rougher the predictions are." Seen on the TCL with two identical
@@ -1898,7 +1898,7 @@ function CycleHistory ({ onClose, onEditPeriods }) {
                       {/* Say WHY a cycle is not in the average, rather than quietly
                           dropping it - an implausible gap is nearly always a
                           mistyped date she can go and fix. */}
-                      {(c.length < 15 || c.length > 60) && <span style={{ display: 'block', color: colors.warn, fontSize: 11 }}>Not counted</span>}
+                      {(c.length < 15 || c.length > 60) && <span style={{ display: 'block', color: colors.warn, fontSize: 12 }}>Not counted</span>}
                     </>}
               </span>
             </div>
@@ -1913,7 +1913,7 @@ function CycleHistory ({ onClose, onEditPeriods }) {
       )}
 
       <Btn kind='ghost' onClick={onEditPeriods}>Correct a period</Btn>
-      <div style={{ color: colors.text.muted, fontSize: 11, textAlign: 'center', lineHeight: 1.5 }}>
+      <div style={{ color: colors.text.muted, fontSize: 12, textAlign: 'center', lineHeight: 1.5 }}>
         Worked out on this phone from what you have logged. None of it is stored anywhere or sent to anyone.
       </div>
     </div>
@@ -3463,7 +3463,7 @@ function CycleSettings ({ onClose, onSaved, onFlower, scrollTo, onScrolled, them
           : <Explainer>{(GOAL_OPTS.find(([k]) => k === (prefs.goal || 'track')) || [])[2]}</Explainer>}
       </CollapsibleCard>
       <CollapsibleCard title='Cycle lengths' icon={CalendarBlank} open={openSection.lengths} onToggle={() => toggleSection('lengths')}>
-        <Stepper label='Average cycle length' value={prefs.avgCycleLength} def={28} min={21} max={45} field='avgCycleLength' />
+        <Stepper label='Average cycle length' value={prefs.avgCycleLength} def={28} min={21} max={60} field='avgCycleLength' />
         <Stepper label='Average period length' value={prefs.avgPeriodLength} def={5} min={2} max={10} field='avgPeriodLength' />
         <Stepper label='Luteal phase length' value={prefs.lutealLength} def={14} min={9} max={18} field='lutealLength' />
         <div style={{ color: colors.text.muted, fontSize: 12 }}>These help predictions before you have logged many cycles. Once you have history, PearPetal learns your real numbers.</div>
@@ -4119,9 +4119,9 @@ export default function App () {
   const [cycleView, setCycleView] = useState(() => { try { return localStorage.getItem('pearpetal:cycleView') === 'calendar' ? 'calendar' : 'dial' } catch { return 'dial' } })
   const setView = (v) => { setCycleView(v); try { localStorage.setItem('pearpetal:cycleView', v) } catch {} }
   // The summary's "Your cycles" row reads its number from HERE, not from
-  // pred.cycleLen. pred.cycleLen is clamped to 21..45 before the dial predicts
-  // from it, so on a long cycle the row said "Usually 45 days" while the history
-  // screen said 57 - the two surfaces disagreeing about her own cycles, which is
+  // pred.cycleLen. pred.cycleLen is clamped to 21..60 before the dial predicts
+  // from it, so on a short cycle the row said "Usually 21 days" while the history
+  // screen said 18 - the two surfaces disagreeing about her own cycles, which is
   // the one thing this feature must never do.
   const [history, setHistory] = useState(null)
   const [erased, setErased] = useState(null) // set once, terminal: the app has no data left

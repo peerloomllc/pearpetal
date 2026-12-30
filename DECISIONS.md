@@ -2,6 +2,29 @@
 
 Append-only, newest on top. Per Constitution §4.
 
+## 2026-12-30 - When bleeding counts as a new period
+Tier: T2
+Context: every bleeding day without one the day before started a cycle, so a light day
+in the middle or a forgotten day moved the prediction. Cycles over 45 days were
+predicted at 45.
+Choice:
+- **A run of bleeding days starts a cycle** from 21 days after the last start at once,
+  and from 15 to 20 days after it with three or more bleeding days. Up to two days
+  without a log do not end a run. A period logged with its dates always counts.
+- **A run at least as long as the one within 15 days before it replaces it**, so a bleed
+  in the middle does not hide the period that follows.
+- **Lengths go up to 60 days**, the same limit the average uses. A single cycle over 45
+  days gives low confidence: it can also be a period that was not logged. Cycles under
+  21 days are predicted at 21 with less confidence.
+- `cycleStarts()` stays the one place that decides, for the dial, the history, the list
+  of periods and what a partner gets. No stored data changes.
+Alternatives: asking "Is this a new period?". It asks on every normal first day as well,
+or needs the same rule to know when to ask.
+Known limits: with cycles over about 36 days a bleed after day 21 still starts a cycle.
+A linked phone on an older version shows the old dates until it is updated.
+Verified: 382 days of a normal year and 36,000 random normal logs give the same result
+as before (`test/predictionCases.test.js` keeps the year).
+
 ## 2026-12-30 - Phone backups, erasing, and only the app's own page
 Tier: T2
 Context: what a phone backup and a direct move to a new phone take along, and what

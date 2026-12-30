@@ -252,3 +252,31 @@ test('removing an inferred period longer than avgPeriodLength clears every day i
   assert.equal(del.cleared, 8, 'all eight days stopped bleeding')
   assert.deepEqual(await A.call('period:getAll', {}), [], 'no tail period remains')
 })
+
+test('a period with a forgotten day is one period, in the list and when it is removed', async (t) => {
+  const A = driver()
+  t.after(async () => { try { await A.engine.close() } catch {} cleanup() })
+  await A.call('init', {})
+  await A.call('cycle:create', {})
+  for (const d of ['2026-06-01', '2026-06-02', '2026-06-04', '2026-06-05']) await A.call('day:set', { date: d, flow: 'medium' })
+  await A.call('day:set', { date: '2026-06-03', mood: ['tired'] })
+
+  const rows = await A.call('period:getAll', {})
+  assert.deepEqual(rows.map((r) => [r.start, r.end]), [['2026-06-01', '2026-06-05']])
+  assert.equal((await A.call('cycle:history', {})).cycles[0].periodLength, 5)
+
+  assert.equal((await A.call('period:delete', { start: '2026-06-01' })).cleared, 4)
+  assert.deepEqual(await A.call('period:getAll', {}), [], 'the days after the gap do not stay behind as a period')
+  assert.deepEqual((await A.call('day:get', { date: '2026-06-03' })).mood, ['tired'])
+})
+
+test('a light day in the middle of a cycle is not listed as a period', async (t) => {
+  const A = driver()
+  t.after(async () => { try { await A.engine.close() } catch {} cleanup() })
+  await A.call('init', {})
+  await A.call('cycle:create', {})
+  for (const d of ['2026-06-01', '2026-06-02', '2026-06-03', '2026-06-15']) await A.call('day:set', { date: d, flow: 'light' })
+  assert.deepEqual((await A.call('period:getAll', {})).map((r) => r.start), ['2026-06-01'])
+  await A.call('period:log', { start: '2026-06-15', end: '2026-06-15', today: '2026-07-01' })
+  assert.deepEqual((await A.call('period:getAll', {})).map((r) => r.start), ['2026-06-15', '2026-06-01'], 'unless she logs it as one')
+})

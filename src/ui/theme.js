@@ -17,7 +17,7 @@ export const colors = {
   error: v('error'), warn: v('warn'), success: v('success'),
   text: { primary: v('text-primary'), secondary: v('text-secondary'), muted: v('text-muted'), onPrimary: v('text-on-primary') },
   surface: { base: v('surface-base'), card: v('surface-card'), elevated: v('surface-elevated'), input: v('surface-input') },
-  border: v('border'), divider: v('divider'), track: v('track'),
+  border: v('border'), edge: v('edge'), divider: v('divider'), track: v('track'),
   // Flow intensity ramp (menstrual reds), reused by the day log dots.
   flow: { spotting: '#e8a0b0', light: '#e06377', medium: '#c8384f', heavy: '#96122b' },
 }
@@ -36,7 +36,11 @@ const THEME_VARS = `
   --color-text-primary:#241a1d; --color-text-secondary:#5a4a4f; --color-text-muted:#8a7a80; --color-text-on-primary:#ffffff;
   --color-surface-base:#faf4f5; --color-surface-card:#ffffff; --color-surface-elevated:#f2e9eb; --color-surface-input:#f3eaec;
   --color-border:#e2d3d7; --color-divider:#ece0e3; --color-track:#d8c7cc;
-}`
+}
+/* Colors that follow DESIGN-RULES.md, for the screens that have been moved over.
+   Put className 'readable' on the screen's outer element. */
+.readable{ --color-text-muted:#978b90; --color-error:#f05c59; --color-edge:#846974; }
+:root[data-theme="light"] .readable{ --color-primary:#b63d58; --color-text-muted:#72656a; --color-warn:#945d0c; --color-success:#2c7730; --color-error:#c62828; --color-edge:#a37b87; }`
 
 const RESET = `
 :root{--pear-safe-top:env(safe-area-inset-top,0px);--pear-safe-bottom:env(safe-area-inset-bottom,0px);--pear-safe-left:env(safe-area-inset-left,0px);--pear-safe-right:env(safe-area-inset-right,0px)}
