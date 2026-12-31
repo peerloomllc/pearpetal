@@ -77,7 +77,7 @@ const PARTNER_VIEW = {
   scope: 'full', ownerPubkey: OWNER, ownerName: 'Ada', ownerAvatar: null,
   phase: { phase: PRED.phase, dayOfCycle: PRED.dayOfCycle },
   predict: { nextPeriodStart: PRED.nextPeriodStart, fertileStart: PRED.fertileStart, fertileEnd: PRED.fertileEnd, ovulationEst: PRED.ovulationEst },
-  summary: SUMMARY, revoked: false, revokedAt: null,
+  summary: SUMMARY, revoked: false, revokedAt: null, connected: true,
 }
 
 const NOTIF = { enabled: true, discreet: false, period: true, fertility: true, dailyNote: true, noteTone: 'playful', time: '09:00', osGranted: true, permissionDenied: false }
