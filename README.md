@@ -30,7 +30,7 @@ Part of the [PeerLoom](https://peerloomllc.com) suite of account-free, peer-to-p
 PearPetal uses **peer-to-peer technology** powered by [Hypercore Protocol](https://hypercore-protocol.org) to sync directly between your own devices - and a partner you have shared with.
 
 ### No servers
-Most cycle-tracking apps route your most sensitive data through a central server. The app company can read it, sell it, get hacked, get subpoenaed, or shut down. PearPetal has no central server. Your cycle never leaves your devices.
+Most cycle-tracking apps route your most sensitive data through a central server. The app company can read it, sell it, get hacked, get subpoenaed, or shut down. PearPetal has no central server. No server stores your data.
 
 ### The privacy boundary is structural, not a promise
 Your full private log and anything you share with a partner live in **two separate, separately-encrypted stores**:
@@ -43,7 +43,7 @@ Predictions are computed on your device and leave it only as part of a share you
 Removing one of your linked phones moves your log to a new key that phone does not get. Your partner shares are ended and made again, so your partner needs the new link.
 
 ### How sync works
-When your devices - or you and a partner - are online at the same time, whether on the same Wi-Fi or anywhere on the internet, they find each other using a distributed hash table (DHT), similar to how BitTorrent works. Once connected, they sync directly, device to device, with no middleman.
+When your devices - or you and a partner - are online at the same time, whether on the same Wi-Fi or anywhere on the internet, they find each other using a distributed hash table (DHT), similar to how BitTorrent works. Once connected, they sync directly, device to device. On networks where a direct connection cannot be made, the connection can fall back to the PeerLoom relay, which forwards the encrypted traffic without being able to read it.
 
 ### Encrypted and signed
 All sync traffic is encrypted in transit, and every entry is cryptographically signed by the device that wrote it - so a partner's device can never forge entries in your log.
@@ -70,7 +70,7 @@ See the [full privacy policy](https://peerloomllc.com/pearpetal/privacy).
 
 - **Camera** - used to scan an invite QR code when you link one of your own devices or accept a partner's share. Nothing from the camera is stored or transmitted.
 - **Notifications** - used to deliver the optional reminders you turn on. Off by default. Their content never leaves the device, and you can keep the wording discreet.
-- **Network and local network** - used exclusively for peer-to-peer connections between your own devices and a partner, including directly over your Wi-Fi. No data is sent to external servers. On iOS, the first-launch Local Network prompt lets same-Wi-Fi peers connect directly.
+- **Network and local network** - used exclusively for peer-to-peer connections between your own devices and a partner, including directly over your Wi-Fi. No server stores your data. On iOS, the first-launch Local Network prompt lets same-Wi-Fi peers connect directly.
 
 ---
 
