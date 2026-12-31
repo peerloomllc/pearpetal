@@ -8,7 +8,7 @@
 // the wire proposal and TODO).
 
 import { useEffect, useRef, useState } from 'react'
-import { View, Text, Pressable, Platform, Share, StatusBar, BackHandler, AppState, Appearance, NativeModules } from 'react-native'
+import { View, Text, Pressable, Platform, Share, StatusBar, BackHandler, AppState, Appearance, NativeModules, PixelRatio, useWindowDimensions } from 'react-native'
 import { WebView } from 'react-native-webview'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { Worklet } from 'react-native-bare-kit'
@@ -447,8 +447,12 @@ function buildHtml (jsBundle: string, bg: string, screenshotScene?: number | nul
   // Only these two scripts run, and the page loads nothing from the internet.
   const nonce = uuid.v4()
   const csp = `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; base-uri 'none'; form-action 'none'`
-  return `<!DOCTYPE html><html><head><meta charset="utf-8" /><meta http-equiv="Content-Security-Policy" content="${csp}" /><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" /><style>html,body,#root{height:100%;margin:0;padding:0;background:${bg}}body{-webkit-text-size-adjust:100%;-webkit-tap-highlight-color:transparent;overscroll-behavior:none}</style><script nonce="${nonce}">window.__pearPlatform=${platform};window.__pearDebug=${debug};window.__pearColorScheme=${scheme};window.__pearFirstWeekday=${getCalendars()[0]?.firstWeekday ?? 1};window.__pearFahrenheit=${getLocales()[0]?.temperatureUnit === 'fahrenheit'};${shot}</script></head><body><div id="root"></div><script nonce="${nonce}">${jsBundle}</script></body></html>`
+  return `<!DOCTYPE html><html><head><meta charset="utf-8" /><meta http-equiv="Content-Security-Policy" content="${csp}" /><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" /><style>html,body,#root{height:100%;margin:0;padding:0;background:${bg}}body{-webkit-text-size-adjust:${Platform.OS === 'ios' ? textPercent(PixelRatio.getFontScale()) : 100}%;-webkit-tap-highlight-color:transparent;overscroll-behavior:none}</style><script nonce="${nonce}">window.__pearPlatform=${platform};window.__pearDebug=${debug};window.__pearColorScheme=${scheme};window.__pearFirstWeekday=${getCalendars()[0]?.firstWeekday ?? 1};window.__pearFahrenheit=${getLocales()[0]?.temperatureUnit === 'fahrenheit'};${shot}</script></head><body><div id="root"></div><script nonce="${nonce}">${jsBundle}</script></body></html>`
 }
+// The text follows the phone's text size, from 100 to 140%. Android scales the page's
+// text with textZoom, iPhone with -webkit-text-size-adjust.
+const MAX_TEXT = 1.4
+const textPercent = (fontScale: number) => Math.round(Math.min(Math.max(fontScale, 1), MAX_TEXT) * 100)
 async function loadUiHtml (bg: string, screenshotScene?: number | null) {
   const asset = Asset.fromModule(require('../assets/app-ui.bundle'))
   await asset.downloadAsync()
@@ -571,10 +575,10 @@ function BootSplash ({ theme }: { theme: string }) {
   const muted = theme === 'light' ? '#72656a' : '#c6b8bd'
   return (
     <View style={{ flex: 1, backgroundColor: bgFor(theme), alignItems: 'center', justifyContent: 'center', padding: 32 }}>
-      <Text style={{ color: fg, fontSize: 24, fontWeight: '600', letterSpacing: 0.3 }}>PearPetal</Text>
-      <Text style={{ color: muted, fontSize: 14, marginTop: 10 }}>Opening your cycle…</Text>
+      <Text maxFontSizeMultiplier={MAX_TEXT} style={{ color: fg, fontSize: 24, fontWeight: '600', letterSpacing: 0.3 }}>PearPetal</Text>
+      <Text maxFontSizeMultiplier={MAX_TEXT} style={{ color: muted, fontSize: 14, marginTop: 10 }}>Opening your cycle…</Text>
       {slow && (
-        <Text style={{ color: muted, fontSize: 13, marginTop: 24, textAlign: 'center', lineHeight: 20 }}>
+        <Text maxFontSizeMultiplier={MAX_TEXT} style={{ color: muted, fontSize: 13, marginTop: 24, textAlign: 'center', lineHeight: 20 }}>
           This is taking longer than usual. Nothing is lost - your data is on this phone.
           {'\n'}If it does not open, close the app fully and try again.
         </Text>
@@ -592,8 +596,8 @@ function LockCover ({ theme, locked, onUnlock, onTouch, busy }: { theme: string,
   const muted = theme === 'light' ? '#72656a' : '#c6b8bd'
   return (
     <View accessibilityViewIsModal onTouchStart={locked ? undefined : onTouch} style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: bgFor(theme), alignItems: 'center', justifyContent: 'center', padding: 32 }}>
-      <Text style={{ color: fg, fontSize: 24, fontWeight: '600', letterSpacing: 0.3 }}>PearPetal</Text>
-      {locked && <Text style={{ color: muted, fontSize: 14, marginTop: 10, textAlign: 'center' }}>Locked</Text>}
+      <Text maxFontSizeMultiplier={MAX_TEXT} style={{ color: fg, fontSize: 24, fontWeight: '600', letterSpacing: 0.3 }}>PearPetal</Text>
+      {locked && <Text maxFontSizeMultiplier={MAX_TEXT} style={{ color: muted, fontSize: 14, marginTop: 10, textAlign: 'center' }}>Locked</Text>}
       {locked && (
         <Pressable
           accessibilityRole='button'
@@ -601,7 +605,7 @@ function LockCover ({ theme, locked, onUnlock, onTouch, busy }: { theme: string,
           disabled={busy}
           style={{ marginTop: 28, paddingVertical: 12, paddingHorizontal: 28, borderRadius: 14, backgroundColor: theme === 'light' ? '#b63d58' : '#f2789f', opacity: busy ? 0.6 : 1 }}
         >
-          <Text style={{ color: theme === 'light' ? '#ffffff' : '#2a1119', fontSize: 15, fontWeight: '600' }}>{busy ? 'Unlocking…' : 'Unlock'}</Text>
+          <Text maxFontSizeMultiplier={MAX_TEXT} style={{ color: theme === 'light' ? '#ffffff' : '#2a1119', fontSize: 15, fontWeight: '600' }}>{busy ? 'Unlocking…' : 'Unlock'}</Text>
         </Pressable>
       )}
     </View>
@@ -711,6 +715,11 @@ export default function Shell () {
     )
   }
   useEffect(() => { if (webViewLoaded.current) injectInsets() }, [insets.top, insets.bottom, insets.left, insets.right])
+
+  const textSize = textPercent(useWindowDimensions().fontScale)
+  useEffect(() => {
+    if (Platform.OS === 'ios' && webViewLoaded.current) webViewRef.current?.injectJavaScript(`document.body.style.webkitTextSizeAdjust='${textSize}%';true;`)
+  }, [textSize])
 
   // Push OS light/dark changes into the WebView so a 'system' user's theme flips
   // live when they toggle the phone's dark-mode setting (no relaunch needed).
@@ -1147,6 +1156,7 @@ export default function Shell () {
           webViewLoaded.current = false
           setWebViewGen((g) => g + 1)
         }}
+        textZoom={textSize}
         style={{ flex: 1, backgroundColor: bgFor(shellTheme) }}
         originWhitelist={['*']}
         javaScriptEnabled

@@ -74,7 +74,7 @@ export default function PetalDial ({ pred, today, flower = 'rose', onTap, onDayT
   // follow the finger), release commits wherever it ends. A plain tap is just a
   // down with no move.
   const onDown = (e) => {
-    if (!interactive) return
+    if (!interactive || !e.isPrimary) return
     if (!onDayTap) { onTap && onTap(); return }
     dragging.current = true; lastDay.current = null
     try { e.currentTarget.setPointerCapture(e.pointerId) } catch {}
@@ -130,7 +130,7 @@ export default function PetalDial ({ pred, today, flower = 'rose', onTap, onDayT
 
   return (
     <div style={{ width: '100%', maxWidth: 320, margin: '0 auto' }}>
-      <svg onPointerDown={onDown} onPointerMove={onMove} onPointerUp={endDrag} onPointerCancel={endDrag} viewBox='0 0 320 320' {...(onDayTap && known ? { role: 'slider', tabIndex: 0, onKeyDown: onKey, 'aria-label': 'Day of your cycle', 'aria-valuemin': 1, 'aria-valuemax': dayOfCycle, 'aria-valuenow': selDay, 'aria-valuetext': `Day ${selDay}, ${dayText(addDaysIso(today, selDay - dayOfCycle))}` } : { role: interactive ? 'button' : 'img', 'aria-label': interactive ? 'Open today' : 'Cycle dial' })} style={{ width: '100%', height: 'auto', overflow: 'visible', cursor: interactive ? 'pointer' : 'default', touchAction: onDayTap ? 'none' : 'auto' }}>
+      <svg onPointerDown={onDown} onPointerMove={onMove} onPointerUp={endDrag} onPointerCancel={endDrag} viewBox='0 0 320 320' {...(onDayTap && known ? { role: 'slider', tabIndex: 0, onKeyDown: onKey, 'aria-label': 'Day of your cycle', 'aria-valuemin': 1, 'aria-valuemax': dayOfCycle, 'aria-valuenow': selDay, 'aria-valuetext': `Day ${selDay}, ${dayText(addDaysIso(today, selDay - dayOfCycle))}` } : { role: interactive ? 'button' : 'img', 'aria-label': interactive ? 'Open today' : 'Cycle dial' })} style={{ width: '100%', height: 'auto', overflow: 'visible', cursor: interactive ? 'pointer' : 'default', touchAction: onDayTap ? 'pinch-zoom' : 'auto' }}>
         <defs>
           <radialGradient id='petalGlow' cx='50%' cy='50%' r='50%'>
             <stop offset='0%' stopColor={colors.primary} stopOpacity='0.55' />

@@ -68,6 +68,7 @@ button:active{transform:scale(0.97)}
 @keyframes pearpetal-sheet-down{from{transform:none}to{transform:translateY(100%)}}
 @keyframes pearpetal-overlay-in{from{opacity:0}to{opacity:1}}
 @keyframes pearpetal-overlay-out{from{opacity:1}to{opacity:0}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:1ms!important;animation-iteration-count:1!important;transition-duration:1ms!important}}
 `
 
 export function injectGlobalStyles () {
