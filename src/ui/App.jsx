@@ -3970,6 +3970,43 @@ function DonationReminderModal ({ open, onDonate, onDismiss }) {
   )
 }
 
+// About > Open source licenses: the packages in the app with the full text of their
+// licenses, one row per license. The list comes from scripts/licenses.mjs.
+const LICENSES = typeof __LICENSES__ === 'object' ? __LICENSES__ : []
+function LicensesSheet ({ onClose }) {
+  const [shown, setShown] = useState(null)
+  return (
+    <BottomSheet label='Open source licenses' onClose={onClose}>
+      {(close) => (
+        <>
+          <div style={{ fontSize: 16, fontWeight: 600, textAlign: 'center' }}>Open source licenses</div>
+          <div>
+            {LICENSES.map(({ license, texts }) => {
+              const on = shown === license
+              return (
+                <div key={license} style={{ borderTop: `1px solid ${colors.border}` }}>
+                  <button onClick={() => { haptic('light'); setShown(on ? null : license) }} aria-expanded={on} style={{ width: '100%', minHeight: 48, background: 'none', border: 'none', padding: `${spacing.sm}px 0`, display: 'flex', alignItems: 'center', gap: spacing.sm, color: colors.text.primary, fontSize: 15, textAlign: 'left', cursor: 'pointer' }}>
+                    <span style={{ flex: 1 }}>{license}</span>
+                    <span style={{ color: colors.text.muted, fontSize: 13 }}>{texts.reduce((n, t) => n + t.packages.length, 0)}</span>
+                    <CaretRight size={15} color={colors.text.muted} weight='regular' style={{ flexShrink: 0, transition: 'transform 0.3s', transform: on ? 'rotate(90deg)' : 'rotate(0deg)' }} />
+                  </button>
+                  {on && texts.map((t) => (
+                    <div key={t.packages[0]} style={{ color: colors.text.secondary, fontSize: 13, lineHeight: 1.5, whiteSpace: 'pre-line', overflowWrap: 'anywhere', paddingBottom: spacing.lg }}>
+                      <div style={{ color: colors.text.primary, paddingBottom: spacing.sm }}>{t.packages.join('\n')}</div>
+                      {t.text}
+                    </div>
+                  ))}
+                </div>
+              )
+            })}
+          </div>
+          <Btn onClick={() => close()}>OK</Btn>
+        </>
+      )}
+    </BottomSheet>
+  )
+}
+
 function AboutScreen ({ onClose }) {
   // The BTC button always opens the donation chooser (never auto-fires into an
   // installed wallet), so a donor who prefers on-chain, or whose web/ecash wallet
@@ -3977,6 +4014,7 @@ function AboutScreen ({ onClose }) {
   // sheet leads with a one-tap wallet handoff or the install list.
   const [donateSheet, setDonateSheet] = useState(null) // null | { detected }
   const [allNotes, setAllNotes] = useState(false)
+  const [licenses, setLicenses] = useState(false)
   const [open, setOpen] = useState(null)
   const toggle = (id) => setOpen((o) => (o === id ? null : id))
   const donateBTC = async () => {
@@ -4017,7 +4055,10 @@ function AboutScreen ({ onClose }) {
 
       <AboutSection title='Open source' icon={Code} open={open === 'oss'} onToggle={() => toggle('oss')}>
         <AboutText>PearPetal is open source under the MIT license. Read the code, file an issue, or contribute.</AboutText>
-        <AboutLink onClick={() => openUrl('https://github.com/peerloomllc/pearpetal')}>View on GitHub ↗</AboutLink>
+        <div style={{ display: 'flex', gap: spacing.sm }}>
+          <AboutLink onClick={() => openUrl('https://github.com/peerloomllc/pearpetal')}>GitHub ↗</AboutLink>
+          <AboutLink onClick={() => setLicenses(true)}>Licenses</AboutLink>
+        </div>
       </AboutSection>
 
       <AboutSection title='Share the app' icon={ShareNetwork} open={open === 'share'} onToggle={() => toggle('share')}>
@@ -4036,6 +4077,7 @@ function AboutScreen ({ onClose }) {
         v{APP_VERSION} · <button onClick={() => setAllNotes(true)} style={{ background: 'none', border: 'none', padding: '8px 4px', color: colors.primary, font: 'inherit', cursor: 'pointer' }}>What's new</button>
       </div>
       {allNotes && <WhatsNewModal all onClose={() => setAllNotes(false)} />}
+      {licenses && <LicensesSheet onClose={() => setLicenses(false)} />}
 
       {donateSheet && <DonationSheet detected={donateSheet.detected} onClose={() => setDonateSheet(null)} />}
     </div>
