@@ -18,29 +18,27 @@ export const colors = {
   text: { primary: v('text-primary'), secondary: v('text-secondary'), muted: v('text-muted'), onPrimary: v('text-on-primary') },
   surface: { base: v('surface-base'), card: v('surface-card'), elevated: v('surface-elevated'), input: v('surface-input') },
   border: v('border'), edge: v('edge'), divider: v('divider'), track: v('track'),
+  period: v('period'),
   // Flow intensity ramp (menstrual reds), reused by the day log dots.
   flow: { spotting: '#e8a0b0', light: '#e06377', medium: '#c8384f', heavy: '#96122b' },
+  onFlow: { spotting: '#2a1119', light: '#2a1119', medium: '#ffffff', heavy: '#ffffff' },
 }
 
 const THEME_VARS = `
 :root, :root[data-theme="dark"]{
   --color-primary:#e8859b; --color-primary-dark:#c85c74; --color-accent:#c9a0d8;
-  --color-error:#ef5350; --color-warn:#ffb74d; --color-success:#7ec77a;
-  --color-text-primary:#f4eef0; --color-text-secondary:#c6b8bd; --color-text-muted:#8f8288; --color-text-on-primary:#2a1119;
+  --color-error:#f05c59; --color-warn:#ffb74d; --color-success:#7ec77a;
+  --color-text-primary:#f4eef0; --color-text-secondary:#c6b8bd; --color-text-muted:#978b90; --color-text-on-primary:#2a1119;
   --color-surface-base:#140f11; --color-surface-card:#211a1d; --color-surface-elevated:#2c2328; --color-surface-input:#241c20;
-  --color-border:#42353a; --color-divider:#352a2e; --color-track:#4a3b41;
+  --color-border:#42353a; --color-divider:#352a2e; --color-track:#4a3b41; --color-edge:#846974; --color-period:#e8718a;
 }
 :root[data-theme="light"]{
-  --color-primary:#c85c74; --color-primary-dark:#a63e57; --color-accent:#8a5aa0;
-  --color-error:#c62828; --color-warn:#b8730f; --color-success:#2e7d32;
-  --color-text-primary:#241a1d; --color-text-secondary:#5a4a4f; --color-text-muted:#8a7a80; --color-text-on-primary:#ffffff;
+  --color-primary:#b63d58; --color-primary-dark:#a63e57; --color-accent:#8a5aa0;
+  --color-error:#c62828; --color-warn:#945d0c; --color-success:#2c7730;
+  --color-text-primary:#241a1d; --color-text-secondary:#5a4a4f; --color-text-muted:#72656a; --color-text-on-primary:#ffffff;
   --color-surface-base:#faf4f5; --color-surface-card:#ffffff; --color-surface-elevated:#f2e9eb; --color-surface-input:#f3eaec;
-  --color-border:#e2d3d7; --color-divider:#ece0e3; --color-track:#d8c7cc;
-}
-/* Colors that follow DESIGN-RULES.md, for the screens that have been moved over.
-   Put className 'readable' on the screen's outer element. */
-.readable{ --color-text-muted:#978b90; --color-error:#f05c59; --color-edge:#846974; }
-:root[data-theme="light"] .readable{ --color-primary:#b63d58; --color-text-muted:#72656a; --color-warn:#945d0c; --color-success:#2c7730; --color-error:#c62828; --color-edge:#a37b87; }`
+  --color-border:#e2d3d7; --color-divider:#ece0e3; --color-track:#d8c7cc; --color-edge:#a37b87; --color-period:#c8384f;
+}`
 
 const RESET = `
 :root{--pear-safe-top:env(safe-area-inset-top,0px);--pear-safe-bottom:env(safe-area-inset-bottom,0px);--pear-safe-left:env(safe-area-inset-left,0px);--pear-safe-right:env(safe-area-inset-right,0px)}
@@ -52,9 +50,9 @@ html,body,#root{height:100%;margin:0}
 html,body,#root{scroll-padding-top:calc(var(--pear-safe-top) + 8px);scroll-padding-bottom:calc(76px + var(--pear-safe-bottom))}
 html,body,#root{background:var(--color-surface-base)}
 body{color:var(--color-text-primary);font-family:${FONT};font-weight:300;-webkit-font-smoothing:antialiased}
-.readable input::placeholder{color:var(--color-text-muted);opacity:1}
-input,textarea{-webkit-user-select:text;user-select:text;font-size:16px;font-family:${FONT};font-weight:300}
-button{font-family:${FONT};cursor:pointer;transition:transform 120ms cubic-bezier(0.2,0,0,1)}
+input::placeholder,textarea::placeholder{color:var(--color-text-muted);opacity:1}
+input,textarea{-webkit-user-select:text;user-select:text;font-size:16px;min-height:44px;font-family:${FONT};font-weight:300}
+button{font-family:${FONT};cursor:pointer;min-width:44px;min-height:44px;transition:transform 120ms cubic-bezier(0.2,0,0,1)}
 button:active{transform:scale(0.97)}
 @keyframes pearpetal-spin{to{transform:rotate(360deg)}}
 @keyframes pearpetal-fade{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}

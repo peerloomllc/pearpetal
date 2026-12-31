@@ -159,15 +159,16 @@ function BottomSheet ({ onClose, children, maxWidth = 460, locked = false }) {
     </div>
   )
 }
-function Chip ({ active, onClick, children, color, style }) {
+function Chip ({ active, onClick, children, color, textColor, style }) {
   return (
-    <button onClick={(e) => { haptic('light'); onClick && onClick(e) }} style={{
-      border: `1px solid ${active ? (color || colors.primary) : colors.border}`,
+    <button aria-pressed={!!active} onClick={(e) => { haptic('light'); onClick && onClick(e) }} style={{
+      border: `1px solid ${active ? (color || colors.primary) : colors.edge}`,
       background: active ? (color || colors.primary) : 'transparent',
-      color: active ? colors.text.onPrimary : colors.text.secondary,
+      color: active ? (textColor || colors.text.onPrimary) : colors.text.secondary,
       borderRadius: radius.full, padding: `6px 12px`, fontSize: 13, fontWeight: 500,
+      display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: spacing.xs,
       ...style,
-    }}>{children}</button>
+    }}>{active && <Check size={14} weight='bold' style={{ flexShrink: 0 }} />}{children}</button>
   )
 }
 // Icon-only action button (share row: QR / copy / revoke).
@@ -190,8 +191,10 @@ const FLOWER_NAME_CH = `${Math.max(...FLOWER_KEYS.map((k) => flowerLabel(k).leng
 // A small on/off switch (for the birth-control toggle).
 function Toggle ({ on, onClick, label }) {
   return (
-    <button onClick={onClick} role='switch' aria-checked={on} aria-label={label} style={{ width: 46, height: 27, flexShrink: 0, borderRadius: radius.full, border: 'none', background: on ? colors.primary : colors.surface.input, boxShadow: on ? 'none' : `inset 0 0 0 1px ${colors.border}`, position: 'relative', cursor: 'pointer', transition: 'background 160ms', padding: 0 }}>
-      <span style={{ position: 'absolute', top: 3, left: on ? 22 : 3, width: 21, height: 21, borderRadius: '50%', background: '#fff', transition: 'left 160ms' }} />
+    <button onClick={onClick} role='switch' aria-checked={on} aria-label={label} style={{ width: 46, height: 44, margin: '-8px 0', flexShrink: 0, border: 'none', background: 'none', display: 'flex', alignItems: 'center', cursor: 'pointer', padding: 0 }}>
+      <span style={{ position: 'relative', width: 46, height: 27, borderRadius: radius.full, background: on ? colors.primary : colors.surface.input, boxShadow: on ? 'none' : `inset 0 0 0 1px ${colors.edge}`, transition: 'background 160ms' }}>
+        <span style={{ position: 'absolute', top: 3, left: on ? 22 : 3, width: 21, height: 21, borderRadius: '50%', background: on ? colors.text.onPrimary : colors.edge, transition: 'left 160ms' }} />
+      </span>
     </button>
   )
 }
@@ -219,7 +222,7 @@ function Explainer ({ title, children }) {
 }
 // Inline text link (e.g. "tracked conditions" -> the Settings health section).
 function LinkSpan ({ onClick, children }) {
-  return <button onClick={(e) => { haptic('light'); onClick && onClick(e) }} style={{ background: 'none', border: 'none', padding: 0, margin: 0, color: colors.primary, textDecoration: 'underline', fontSize: 'inherit', fontWeight: 'inherit', cursor: 'pointer' }}>{children}</button>
+  return <button onClick={(e) => { haptic('light'); onClick && onClick(e) }} style={{ background: 'none', border: 'none', minWidth: 0, minHeight: 0, padding: 0, margin: 0, color: colors.primary, textDecoration: 'underline', fontSize: 'inherit', fontWeight: 'inherit', cursor: 'pointer' }}>{children}</button>
 }
 
 // Round avatar with an initial fallback. `src` is a data URL (own or a partner's
@@ -386,7 +389,7 @@ function ScannerView ({ open, onClose, onDecode }) {
       <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', pointerEvents: 'none' }}>
         <div style={{ width: 240, height: 240, border: `3px solid ${colors.primary}`, borderRadius: radius.lg }} />
       </div>
-      <button onClick={onClose} aria-label='Close scanner' style={{ position: 'absolute', top: `calc(${spacing.base}px + var(--pear-safe-top, 0px))`, right: spacing.base, width: 40, height: 40, borderRadius: '50%', border: 'none', background: 'rgba(0,0,0,0.5)', color: '#fff', fontSize: 20, lineHeight: 1, cursor: 'pointer' }}>✕</button>
+      <button onClick={onClose} aria-label='Close scanner' style={{ position: 'absolute', top: `calc(${spacing.base}px + var(--pear-safe-top, 0px))`, right: spacing.base, width: 44, height: 44, borderRadius: '50%', border: 'none', background: 'rgba(0,0,0,0.5)', color: '#fff', fontSize: 20, lineHeight: 1, cursor: 'pointer' }}>✕</button>
       <div style={{ position: 'absolute', bottom: 0, left: 0, right: 0, textAlign: 'center', color: '#fff', fontSize: 14, padding: `${spacing.xl}px ${spacing.base}px calc(${spacing.xl}px + var(--pear-safe-bottom, 0px))`, background: 'linear-gradient(transparent, rgba(0,0,0,0.7))' }}>
         {error || 'Point the camera at an invite QR code'}
       </div>
@@ -492,7 +495,7 @@ function Onboarding ({ onReady, onViewerReady, onStartSetup }) {
             <input type='file' accept='image/*' style={{ display: 'none' }} onChange={async (e) => { const f = e.target.files?.[0]; if (f) { try { setAvatar(await fileToAvatarDataUrl(f)) } catch {} } }} />
           </label>
           <input value={name} onChange={(e) => setName(e.target.value)} placeholder='Your name' maxLength={64}
-            style={{ background: colors.surface.input, color: colors.text.primary, border: `1px solid ${colors.border}`, borderRadius: radius.md, padding: '10px 12px', fontSize: 15, flex: 1, minWidth: 0 }} />
+            style={{ background: colors.surface.input, color: colors.text.primary, border: `1px solid ${colors.edge}`, borderRadius: radius.md, padding: '10px 12px', fontSize: 16, flex: 1, minWidth: 0 }} />
         </div>
         <Btn onClick={saveProfile} disabled={busy} style={{ opacity: busy ? 0.6 : 1 }}>{busy ? 'Starting…' : 'Continue'}</Btn>
         {err && <div style={{ color: colors.error, textAlign: 'center', fontSize: 14 }}>{err}</div>}
@@ -519,7 +522,7 @@ function Onboarding ({ onReady, onViewerReady, onStartSetup }) {
             Paste the share code your partner gave you. You'll see only what they chose to share.
           </div>
           <textarea value={code} onChange={(e) => setCode(e.target.value)} placeholder='Paste code' rows={3}
-            style={{ background: colors.surface.input, color: colors.text.primary, border: `1px solid ${colors.border}`, borderRadius: radius.lg, padding: spacing.md, resize: 'none' }} />
+            style={{ background: colors.surface.input, color: colors.text.primary, border: `1px solid ${colors.edge}`, borderRadius: radius.lg, padding: spacing.md, resize: 'none' }} />
           <div style={{ display: 'flex', gap: spacing.sm }}>
             <Btn onClick={submit} disabled={busy} style={{ flex: 1, opacity: busy ? 0.6 : 1 }}>{busy ? 'Connecting…' : 'View their cycle'}</Btn>
             <Btn kind='ghost' onClick={() => { setErr(''); setScanMode('partner'); setScanning(true) }} disabled={busy} style={{ flex: 1 }}>Scan QR</Btn>
@@ -533,7 +536,7 @@ function Onboarding ({ onReady, onViewerReady, onStartSetup }) {
             On your other device: PearPetal → Settings → Your devices → Show the code. Scan the QR it shows, or paste its link here. Your full cycle then lives on both devices.
           </div>
           <textarea value={code} onChange={(e) => setCode(e.target.value)} placeholder='Paste device link' rows={3}
-            style={{ background: colors.surface.input, color: colors.text.primary, border: `1px solid ${colors.border}`, borderRadius: radius.lg, padding: spacing.md, resize: 'none' }} />
+            style={{ background: colors.surface.input, color: colors.text.primary, border: `1px solid ${colors.edge}`, borderRadius: radius.lg, padding: spacing.md, resize: 'none' }} />
           <div style={{ display: 'flex', gap: spacing.sm }}>
             <Btn onClick={submit} disabled={busy} style={{ flex: 1, opacity: busy ? 0.6 : 1 }}>{busy ? 'Linking…' : 'Link this device'}</Btn>
             <Btn kind='ghost' onClick={() => { setErr(''); setScanMode('device'); setScanning(true) }} disabled={busy} style={{ flex: 1 }}>Scan QR</Btn>
@@ -620,7 +623,7 @@ function SetupWizard ({ onDone }) {
     if (!res?.permissionDenied) go(1)
   }
 
-  const field = { background: colors.surface.input, color: colors.text.primary, border: `1px solid ${colors.border}`, borderRadius: radius.md, padding: '10px 12px', fontSize: 15 }
+  const field = { background: colors.surface.input, color: colors.text.primary, border: `1px solid ${colors.edge}`, borderRadius: radius.md, padding: '10px 12px', fontSize: 16 }
 
   const title = (t, sub) => (
     <div style={{ textAlign: 'center' }}>
@@ -841,11 +844,11 @@ function Sharing ({ onClose, onOpenPartner }) {
         <div style={{ fontSize: 15, fontWeight: 500, textAlign: 'center' }}>Share with a partner</div>
         <div style={{ display: 'flex', flexDirection: 'column', gap: spacing.sm }}>
           {SCOPE_OPTS.map((o) => (
-            <button key={o.key} onClick={() => { setScope(o.key); setWithNotes(false) }} style={{
+            <button key={o.key} aria-pressed={scope === o.key} onClick={() => { setScope(o.key); setWithNotes(false) }} style={{
               textAlign: 'left', borderRadius: radius.lg, padding: spacing.md, border: `1px solid ${scope === o.key ? colors.primary : colors.border}`,
               background: scope === o.key ? 'rgba(232,133,155,0.08)' : 'transparent',
             }}>
-              <div style={{ color: colors.text.primary, fontWeight: 500, fontSize: 14 }}>{o.label}</div>
+              <div style={{ color: colors.text.primary, fontWeight: 500, fontSize: 14, display: 'flex', alignItems: 'center', gap: spacing.xs }}>{scope === o.key && <Check size={14} weight='bold' color={colors.primary} />}{o.label}</div>
               <div style={{ color: colors.text.muted, fontSize: 12, marginTop: 2 }}>{o.desc}</div>
             </button>
           ))}
@@ -993,7 +996,7 @@ function Sharing ({ onClose, onOpenPartner }) {
               </div>
             )
           })}
-          <div style={{ color: colors.text.muted, fontSize: 11, textAlign: 'center' }}>Each one goes from this list once their phone has seen that sharing ended, or after 30 days.</div>
+          <div style={{ color: colors.text.muted, fontSize: 12, textAlign: 'center' }}>Each one goes from this list once their phone has seen that sharing ended, or after 30 days.</div>
         </div>
       )}
 
@@ -1130,7 +1133,7 @@ function JoinPartnerSheet ({ onClose, onJoined }) {
           <div style={{ fontSize: 16, fontWeight: 600, textAlign: 'center' }}>View a partner's cycle</div>
           <div style={{ color: colors.text.muted, fontSize: 13, textAlign: 'center' }}>Paste the share code your partner gave you. You'll see only what they chose to share.</div>
           <textarea value={code} onChange={(e) => setCode(e.target.value)} placeholder='Paste code' rows={3}
-            style={{ background: colors.surface.input, color: colors.text.primary, border: `1px solid ${colors.border}`, borderRadius: radius.lg, padding: spacing.md, resize: 'none' }} />
+            style={{ background: colors.surface.input, color: colors.text.primary, border: `1px solid ${colors.edge}`, borderRadius: radius.lg, padding: spacing.md, resize: 'none' }} />
           {err && <div style={{ color: colors.error, fontSize: 13, textAlign: 'center' }}>{err}</div>}
           <div style={{ display: 'flex', gap: spacing.sm }}>
             <Btn onClick={() => join()} disabled={!valid || busy} style={{ flex: 1, opacity: (!valid || busy) ? 0.5 : 1 }}>{busy ? 'Joining…' : 'View cycle'}</Btn>
@@ -1155,7 +1158,7 @@ function PartnerDayRow ({ row, today }) {
       <div style={{ display: 'flex', alignItems: 'center', gap: spacing.md }}>
         <span style={{ width: 12, height: 12, borderRadius: radius.full, background: row.flow ? colors.flow.medium : colors.track, flexShrink: 0 }} />
         <span style={{ color: colors.text.primary, fontWeight: 500, width: 104 }}>{row.date === today ? 'Today' : fmtDate(row.date)}</span>
-        <span style={{ color: colors.text.secondary, fontSize: 13, flex: 1 }}>{(row.symptomTags || []).join(' · ') || '-'}</span>
+        <span style={{ color: colors.text.secondary, fontSize: 13, flex: 1 }}>{[row.flow && 'Flow', ...(row.symptomTags || [])].filter(Boolean).join(' · ') || '-'}</span>
       </div>
       {note && (
         // Their own words, so it is set apart from the tags rather than joined to
@@ -1543,7 +1546,7 @@ function DayEditorSheet ({ date, setDate, onSaved, onClose, onEditPeriod }) {
           {saveErr && <div style={{ color: colors.warn, fontSize: 13, textAlign: 'center' }}>{saveErr}</div>}
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm, position: 'sticky', top: 0, zIndex: 1, background: colors.surface.card, margin: `-${spacing.md}px 0 -${spacing.sm}px`, padding: `${spacing.md}px 0 ${spacing.sm}px` }}>
             <input type='date' value={date} max={todayIso()} onChange={(e) => { if (e.target.value) { flushNotes(); setDate(e.target.value) } }}
-              style={{ background: colors.surface.input, color: colors.text.primary, border: `1px solid ${colors.border}`, borderRadius: radius.md, padding: `6px 10px` }} />
+              style={{ background: colors.surface.input, color: colors.text.primary, border: `1px solid ${colors.edge}`, borderRadius: radius.md, padding: `6px 10px` }} />
             <span style={{ display: 'flex', alignItems: 'center', gap: spacing.md }}>
               <span style={{ color: colors.success, fontSize: 13, opacity: saved ? 1 : 0, transition: 'opacity 200ms' }}>Saved</span>
               <button onClick={() => { haptic('light'); close() }} style={{ background: 'none', border: 'none', color: colors.primary, fontSize: 15, fontWeight: 500, padding: spacing.xs, cursor: 'pointer' }}>Done</button>
@@ -1556,7 +1559,7 @@ function DayEditorSheet ({ date, setDate, onSaved, onClose, onEditPeriod }) {
               <div>
                 <div style={{ fontSize: 13, color: colors.text.muted, marginBottom: spacing.sm }}>Flow</div>
                 <div style={{ display: 'flex', gap: spacing.sm, flexWrap: 'wrap' }}>
-                  {FLOWS.map((f) => <Chip key={f.key} active={row.flow === f.key} color={flowColor(f.key)} onClick={() => setFlow(f.key)}>{f.label}</Chip>)}
+                  {FLOWS.map((f) => <Chip key={f.key} active={row.flow === f.key} color={flowColor(f.key)} textColor={colors.onFlow[f.key]} onClick={() => setFlow(f.key)}>{f.label}</Chip>)}
                 </div>
               </div>
               <div>
@@ -1568,7 +1571,7 @@ function DayEditorSheet ({ date, setDate, onSaved, onClose, onEditPeriod }) {
               <div>
                 <div style={{ fontSize: 13, color: colors.text.muted, marginBottom: spacing.sm }}>Notes</div>
                 <textarea value={notes} onChange={(e) => setNotes(e.target.value)} onBlur={saveNotes} rows={2} placeholder={notesShared ? 'Shared with your partner' : 'Private to your devices'}
-                  style={{ width: '100%', background: colors.surface.input, color: colors.text.primary, border: `1px solid ${colors.border}`, borderRadius: radius.lg, padding: spacing.md, resize: 'none' }} />
+                  style={{ width: '100%', background: colors.surface.input, color: colors.text.primary, border: `1px solid ${colors.edge}`, borderRadius: radius.lg, padding: spacing.md, resize: 'none' }} />
                 {notesShared && (
                   <div style={{ color: colors.text.muted, fontSize: 12, marginTop: spacing.xs, lineHeight: 1.45 }}>
                     A partner you share with can read what you write here. Turn it off under Sharing.
@@ -1655,10 +1658,10 @@ function ViewerHome ({ onOpenPartner, onBecomeOwner }) {
 // Top padding that clears the Dial/Month toggle floating over the card's top
 // band. Both cards use it so the toggle sits the same distance above their
 // content and the two views cannot drift apart.
-const TOGGLE_INSET = 62
+const TOGGLE_INSET = 74
 
 // --- cycle summary (owner's own prediction) ---------------------------------
-const PHASE_COLOR = { menstrual: '#c8384f', follicular: '#c9a0d8', fertile: '#e8859b', luteal: '#8f8288' }
+const PHASE_COLOR = { menstrual: colors.period, follicular: colors.accent, fertile: colors.primary, luteal: colors.text.secondary }
 function fmtDate (iso) { try { return new Date(iso + 'T00:00:00Z').toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' }) } catch { return iso } }
 // When a partner's phone last wrote what this screen shows, in words.
 function updatedAgo (ms) {
@@ -1705,7 +1708,7 @@ function PregnancyView ({ preg, flower, onSettings }) {
         <Row label='Due date' value={`${fmtDate(dueDate)} · ${dueLabel}`} />
         <Row label='Progress' value={`${Math.round(progress * 100)}% of ~40 weeks`} />
       </div>
-      <div style={{ color: colors.text.muted, fontSize: 11, textAlign: 'center' }}>A calendar estimate. Follow your provider's dates.</div>
+      <div style={{ color: colors.text.muted, fontSize: 12, textAlign: 'center' }}>A calendar estimate. Follow your provider's dates.</div>
     </div>
   )
 }
@@ -1718,8 +1721,8 @@ function CycleSummary ({ pred, today, flower, onSettings, onConditions, onScrub,
   const longLate = late > pred.cycleLen // a whole extra cycle: most likely one was never logged
   return (
     <div style={{ ...card, paddingTop: TOGGLE_INSET, position: 'relative', display: 'flex', flexDirection: 'column', gap: spacing.md, alignItems: 'stretch' }}>
-      <button onClick={() => { haptic('light'); onFlowerTap && onFlowerTap() }} aria-label='Change flower' style={{ position: 'absolute', top: spacing.md, left: spacing.md, zIndex: 1, background: 'none', border: 'none', padding: spacing.xs, cursor: 'pointer', display: 'flex', alignItems: 'center' }}><FlowerThumb flower={flower} size={26} /></button>
-      <button onClick={() => { haptic('light'); onInfo && onInfo() }} aria-label='How to read the dial' style={{ position: 'absolute', top: spacing.md, right: spacing.md, zIndex: 1, background: 'none', border: 'none', padding: spacing.xs, color: colors.text.muted, cursor: 'pointer', display: 'flex' }}><Info size={20} /></button>
+      <button onClick={() => { haptic('light'); onFlowerTap && onFlowerTap() }} aria-label='Change flower' style={{ position: 'absolute', top: spacing.base, left: spacing.xs, zIndex: 1, background: 'none', border: 'none', padding: 0, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><FlowerThumb flower={flower} size={26} /></button>
+      <button onClick={() => { haptic('light'); onInfo && onInfo() }} aria-label='How to read the dial' style={{ position: 'absolute', top: spacing.base, right: spacing.xs, zIndex: 1, background: 'none', border: 'none', padding: 0, color: colors.text.muted, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Info size={20} /></button>
       <PetalDial pred={pred} today={today} flower={flower} onDayTap={onScrub} selected={selected} hideFertile={pred.birthControl || late > 0} />
       {!pred.known ? (
         <>
@@ -1768,10 +1771,10 @@ function CycleSummary ({ pred, today, flower, onSettings, onConditions, onScrub,
             )}
           </div>
           {late > 0
-            ? <div style={{ color: colors.text.muted, fontSize: 11, textAlign: 'center' }}>Your next dates come back once you log a period.</div>
+            ? <div style={{ color: colors.text.muted, fontSize: 12, textAlign: 'center' }}>Your next dates come back once you log a period.</div>
             : pred.birthControl
-            ? <div style={{ color: colors.text.muted, fontSize: 11, textAlign: 'center' }}>On hormonal birth control, ovulation is usually suppressed, so fertile-window estimates are hidden.</div>
-            : <div style={{ color: colors.text.muted, fontSize: 11, textAlign: 'center', lineHeight: 1.45 }}>
+            ? <div style={{ color: colors.text.muted, fontSize: 12, textAlign: 'center' }}>On hormonal birth control, ovulation is usually suppressed, so fertile-window estimates are hidden.</div>
+            : <div style={{ color: colors.text.muted, fontSize: 12, textAlign: 'center', lineHeight: 1.45 }}>
                 {pred.uncertain
                   ? <>Your fertile window is estimated to be wider than normal due to your <LinkSpan onClick={onConditions}>tracked conditions</LinkSpan>.</>
                   : pred.confidence === 'high' ? 'Based on your recent cycles.' : pred.confidence === 'medium' ? 'Sharpens as you log more cycles.' : 'Early estimate.'}
@@ -1795,7 +1798,7 @@ function CycleHistory ({ onClose, onEditPeriods }) {
   const dayWord = (n) => `${n} day${n === 1 ? '' : 's'}`
 
   return (
-    <div className='readable' style={{ maxWidth: 460, margin: '0 auto', padding: spacing.xl, paddingTop: screenPadTop, display: 'flex', flexDirection: 'column', gap: spacing.lg }}>
+    <div style={{ maxWidth: 460, margin: '0 auto', padding: spacing.xl, paddingTop: screenPadTop, display: 'flex', flexDirection: 'column', gap: spacing.lg }}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm }}>
         <div style={{ fontSize: 20, fontWeight: 600 }}>Your cycles</div>
         <Btn kind='ghost' onClick={onClose}>Back</Btn>
@@ -1898,10 +1901,8 @@ function CycleHistory ({ onClose, onEditPeriods }) {
 // Horizontal clearance - distinct from TOGGLE_INSET above, which is the
 // VERTICAL padding the cards use to sit clear of the same toggle.
 //
-// Measured, not guessed. The flower button is left:spacing.md(12) +
-// padding:spacing.xs(4) + a 26px thumb + 4 = 46px wide. The info button is
-// right:12 + 4 + a 20px glyph + 4 = 40px. 52 clears the wider of the two with
-// 6px to spare, and stays symmetric so the toggle remains centred.
+// Measured, not guessed. The flower and info buttons are 44px wide, 4px from the
+// edge, so 52 clears them with 4px to spare.
 //
 // This is why a fixed 240px toggle broke on a 360dp phone: content there is
 // 360 - 2*24 padding = 312px, so a centred 240 spans 36..276 and ran straight
@@ -1937,7 +1938,7 @@ const CAL_PERIOD_BG = 'rgba(200,56,79,0.38)'
 const CAL_FERTILE_BG = 'rgba(232,133,155,0.20)'
 function LegendSwatch ({ color, ring, label }) {
   return (
-    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, color: colors.text.muted, fontSize: 11 }}>
+    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, color: colors.text.muted, fontSize: 12 }}>
       <span style={{ width: 11, height: 11, borderRadius: 3, background: color || 'transparent', border: ring ? `1.5px solid ${ring}` : 'none', boxSizing: 'border-box' }} />{label}
     </span>
   )
@@ -1959,7 +1960,7 @@ function MonthGrid ({ monthIso, pred, daysByIso, selected, today, onPick, swiped
   while (cells.length < 42) cells.push(null)
   return (
     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 4 }}>
-      {WEEKDAYS.map((w, i) => <div key={i} style={{ textAlign: 'center', fontSize: 11, color: colors.text.muted, paddingBottom: 2 }}>{w}</div>)}
+      {WEEKDAYS.map((w, i) => <div key={i} style={{ textAlign: 'center', fontSize: 12, color: colors.text.muted, paddingBottom: 2 }}>{w}</div>)}
       {cells.map((d, i) => {
         if (d == null) return <div key={`b${i}`} style={{ minHeight: 42 }} />
         const iso = `${y}-${pad2(m)}-${pad2(d)}`
@@ -1975,7 +1976,7 @@ function MonthGrid ({ monthIso, pred, daysByIso, selected, today, onPick, swiped
         const border = isSel ? `2px solid ${colors.primary}` : isToday ? `1px solid ${colors.text.secondary}` : '1px solid transparent'
         return (
           <button key={iso} onClick={() => { if (swiped.current || isFuture) return; haptic('light'); onPick(iso) }} disabled={isFuture} style={{
-            position: 'relative', minHeight: 42, borderRadius: radius.md, background: bg, border, padding: 0,
+            position: 'relative', minWidth: 0, minHeight: 42, borderRadius: radius.md, background: bg, border, padding: 0,
             display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 2,
             color: isFuture ? colors.text.muted : colors.text.primary, opacity: isFuture ? 0.45 : 1, cursor: isFuture ? 'default' : 'pointer',
           }}>
@@ -2003,7 +2004,7 @@ function MonthCalendar ({ monthIso, pred, daysByIso, selected, today, onPick, on
   // enough - a day other than today is still selected, and the button still has
   // work (it is what deselects it).
   const atToday = monthIso.slice(0, 7) === today.slice(0, 7) && selected === today
-  const navBtn = { background: 'none', border: 'none', color: colors.text.secondary, cursor: 'pointer', padding: spacing.xs, display: 'flex', alignItems: 'center' }
+  const navBtn = { background: 'none', border: 'none', color: colors.text.secondary, cursor: 'pointer', padding: spacing.xs, display: 'flex', alignItems: 'center', justifyContent: 'center' }
   // Keep the month we just left mounted for the length of the transition so it can
   // slide out while the new one slides in. Without this only the incoming month
   // moves and the outgoing one just vanishes, which reads as a snap, not a slide.
@@ -2043,7 +2044,7 @@ function MonthCalendar ({ monthIso, pred, daysByIso, selected, today, onPick, on
           <div style={{ fontSize: 16, fontWeight: 600 }}>{monthLabel}</div>
           {/* Always in layout (reserves height) so the header does not jump; fades in
               only when off the current month. */}
-          <button onClick={() => { haptic('light'); onToday() }} aria-hidden={atToday} style={{ background: colors.surface.input, border: `1px solid ${colors.border}`, borderRadius: radius.full, padding: '2px 12px', fontSize: 11, fontWeight: 500, color: colors.primary, cursor: 'pointer', opacity: atToday ? 0 : 1, pointerEvents: atToday ? 'none' : 'auto', transition: 'opacity 200ms' }}>Today</button>
+          <button onClick={() => { haptic('light'); onToday() }} aria-hidden={atToday} style={{ background: colors.surface.input, border: `1px solid ${colors.border}`, borderRadius: radius.full, padding: '2px 12px', fontSize: 12, fontWeight: 500, color: colors.primary, cursor: 'pointer', opacity: atToday ? 0 : 1, pointerEvents: atToday ? 'none' : 'auto', transition: 'opacity 200ms' }}>Today</button>
         </div>
         <button onClick={() => { haptic('light'); onNext() }} aria-label='Next month' style={navBtn}><CaretRight size={20} /></button>
       </div>
@@ -2112,12 +2113,12 @@ function ProfileCard () {
               <Camera size={12} weight='fill' />
             </span>
           </button>
-          {profile.avatar && <button onClick={clearPhoto} style={{ marginTop: spacing.sm, background: colors.surface.input, border: `1px solid ${colors.border}`, color: colors.text.secondary, fontSize: 11, padding: '4px 12px', borderRadius: radius.full, lineHeight: 1.2, cursor: 'pointer' }}>Remove</button>}
+          {profile.avatar && <button onClick={clearPhoto} style={{ marginTop: spacing.sm, background: colors.surface.input, border: `1px solid ${colors.border}`, color: colors.text.secondary, fontSize: 12, padding: '4px 12px', borderRadius: radius.full, lineHeight: 1.2, cursor: 'pointer' }}>Remove</button>}
         </div>
         <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: spacing.xs }}>
           <input value={name} onChange={(e) => setName(e.target.value)} onFocus={() => { editingName.current = true }} onBlur={() => { editingName.current = false; saveName() }} placeholder='Your name' maxLength={64}
-            style={{ background: colors.surface.input, color: colors.text.primary, border: `1px solid ${colors.border}`, borderRadius: radius.md, padding: `8px 10px`, fontSize: 15 }} />
-          <span style={{ color: colors.text.muted, fontSize: 11 }}>Shown to partners you share with. Otherwise stays on your devices.</span>
+            style={{ background: colors.surface.input, color: colors.text.primary, border: `1px solid ${colors.edge}`, borderRadius: radius.md, padding: `8px 10px`, fontSize: 16 }} />
+          <span style={{ color: colors.text.muted, fontSize: 12 }}>Shown to partners you share with. Otherwise stays on your devices.</span>
         </div>
       </div>
       {msg && <div style={{ color: colors.error, fontSize: 12 }}>{msg}</div>}
@@ -2171,12 +2172,12 @@ function PregnancySetup ({ prefs, save }) {
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm }}>
         <span style={{ color: colors.text.secondary, fontSize: 14 }}>First day of your last period</span>
         <input type='date' value={lmp} max={todayIso()} onChange={(e) => save({ pregnancy: { lmp: e.target.value } })}
-          style={{ background: colors.surface.input, color: colors.text.primary, border: `1px solid ${colors.border}`, borderRadius: radius.md, padding: `6px 10px` }} />
+          style={{ background: colors.surface.input, color: colors.text.primary, border: `1px solid ${colors.edge}`, borderRadius: radius.md, padding: `6px 10px` }} />
       </div>
       {due
         ? <div style={{ color: colors.text.secondary, fontSize: 13 }}>Estimated due date: <span style={{ color: colors.text.primary, fontWeight: 500 }}>{fmtDate(due)}</span> (about 40 weeks). The dial now tracks your pregnancy.</div>
         : <div style={{ color: colors.text.muted, fontSize: 12 }}>Enter the first day of your last period to see how far along you are and your estimated due date.</div>}
-      <div style={{ color: colors.text.muted, fontSize: 11 }}>A calendar estimate. Your provider's dating is what counts.</div>
+      <div style={{ color: colors.text.muted, fontSize: 12 }}>A calendar estimate. Your provider's dating is what counts.</div>
       <button onClick={() => save({ goal: 'track', pregnancy: null })} style={{ alignSelf: 'center', marginTop: spacing.xs, background: colors.surface.input, border: `1px solid ${colors.border}`, color: colors.text.secondary, fontSize: 13, fontWeight: 500, padding: `8px 16px`, borderRadius: radius.lg, cursor: 'pointer' }}>No longer pregnant</button>
     </div>
   )
@@ -2205,7 +2206,7 @@ function FlowerPicker ({ value, onPick }) {
               border: `1px solid ${active ? colors.primary : colors.border}`, borderRadius: radius.lg, padding: `${spacing.sm}px ${spacing.md}px`,
             }}>
               <FlowerThumb flower={key} size={52} />
-              <span style={{ fontSize: 11, color: active ? colors.text.primary : colors.text.muted, fontWeight: active ? 600 : 400, whiteSpace: 'nowrap', width: FLOWER_NAME_CH, textAlign: 'center' }}>{flowerLabel(key)}</span>
+              <span style={{ fontSize: 12, color: active ? colors.text.primary : colors.text.muted, fontWeight: active ? 600 : 400, whiteSpace: 'nowrap', width: FLOWER_NAME_CH, textAlign: 'center' }}>{flowerLabel(key)}</span>
             </button>
           )
         })}
@@ -2291,7 +2292,7 @@ function NotificationsCard () {
     haptic('light')
   }
   const denied = n.enabled && n.osGranted === false
-  const input = { background: colors.surface.input, color: colors.text.primary, border: `1px solid ${colors.border}`, borderRadius: radius.md, padding: '6px 10px', fontSize: 15 }
+  const input = { background: colors.surface.input, color: colors.text.primary, border: `1px solid ${colors.edge}`, borderRadius: radius.md, padding: '6px 10px', fontSize: 16 }
   return (
     <CollapsibleCard
       title='Reminders' icon={Bell} open={open} onToggle={() => setOpen((o) => !o)}
@@ -2318,7 +2319,7 @@ function NotificationsCard () {
             <input type='time' value={n.time || '09:00'} onChange={(e) => set({ time: e.target.value })} style={input} />
           </div>
           <NotifRow label='Discreet' desc='Hide cycle details on the lock screen - reminders just read "PearPetal".' on={!!n.discreet} onClick={() => set({ discreet: !n.discreet })} />
-          <div style={{ color: colors.text.muted, fontSize: 11 }}>Period and fertile-window reminders only appear once PearPetal is confident in your prediction. Everything here pauses while you are pregnant, and the fertile ones pause on birth control.</div>
+          <div style={{ color: colors.text.muted, fontSize: 12 }}>Period and fertile-window reminders only appear once PearPetal is confident in your prediction. Everything here pauses while you are pregnant, and the fertile ones pause on birth control.</div>
         </div>
       )}
     </CollapsibleCard>
@@ -2399,7 +2400,7 @@ function SeederModal ({ title, text, extra = null, busy = false, confirmLabel, d
         {!busy && extra}
         {!busy && (onConfirm || onClose) && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: spacing.sm, marginTop: spacing.sm }}>
-            {onConfirm && <Btn onClick={onConfirm} style={danger ? { background: colors.error, color: '#fff' } : undefined}>{confirmLabel}</Btn>}
+            {onConfirm && <Btn onClick={onConfirm} style={danger ? { background: colors.error } : undefined}>{confirmLabel}</Btn>}
             {onClose && <Btn kind='ghost' onClick={onClose}>{closeLabel}</Btn>}
           </div>
         )}
@@ -2542,7 +2543,7 @@ function SeederCard () {
       {pasting && (
         <div style={{ display: 'flex', gap: spacing.sm }}>
           <input value={link} onChange={(e) => setLink(e.target.value)} placeholder='Paste the seeder link' aria-label='Seeder pairing link' autoCapitalize='none' autoCorrect='off' spellCheck={false}
-            style={{ flex: 1, minWidth: 0, background: colors.surface.input, color: colors.text.primary, border: `1px solid ${colors.border}`, borderRadius: radius.md, padding: '8px 10px', fontSize: 14 }} />
+            style={{ flex: 1, minWidth: 0, background: colors.surface.input, color: colors.text.primary, border: `1px solid ${colors.edge}`, borderRadius: radius.md, padding: '8px 10px', fontSize: 16 }} />
           <Btn kind='ghost' disabled={!link.trim()} onClick={() => warnThen(() => pair(link))} style={{ padding: '8px 14px' }}>Pair</Btn>
         </div>
       )}
@@ -2593,7 +2594,7 @@ function StatRow ({ label, value, hint }) {
     <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: spacing.md }}>
       <div style={{ flex: 1 }}>
         <div style={{ color: colors.text.secondary, fontSize: 13 }}>{label}</div>
-        {hint && <div style={{ color: colors.text.muted, fontSize: 11 }}>{hint}</div>}
+        {hint && <div style={{ color: colors.text.muted, fontSize: 12 }}>{hint}</div>}
       </div>
       <span style={{ color: colors.text.primary, fontSize: 14, fontFamily: MONO, textAlign: 'right', wordBreak: 'break-all', minWidth: 0 }}>{value}</span>
     </div>
@@ -2662,7 +2663,7 @@ function ConnectionDetails () {
 // divider between groups of rows rather than as another row.
 function SectionLabel ({ children }) {
   return (
-    <div style={{ color: colors.text.muted, fontSize: 11, fontWeight: 600, letterSpacing: 0.8, textTransform: 'uppercase', padding: `${spacing.md}px ${spacing.xs}px 0` }}>
+    <div style={{ color: colors.text.muted, fontSize: 12, fontWeight: 600, letterSpacing: 0.8, textTransform: 'uppercase', padding: `${spacing.md}px ${spacing.xs}px 0` }}>
       {children}
     </div>
   )
@@ -2848,7 +2849,7 @@ function DevicesCard ({ show = false }) {
             {d.self && editing ? (
               <>
                 <input value={name} onChange={(e) => setName(e.target.value)} maxLength={64} autoFocus placeholder='Name this device'
-                  style={{ flex: 1, minWidth: 0, background: colors.surface.input, color: colors.text.primary, border: `1px solid ${colors.border}`, borderRadius: radius.md, padding: '8px 10px', fontSize: 14 }} />
+                  style={{ flex: 1, minWidth: 0, background: colors.surface.input, color: colors.text.primary, border: `1px solid ${colors.edge}`, borderRadius: radius.md, padding: '8px 10px', fontSize: 16 }} />
                 <Btn onClick={saveName} style={{ flexShrink: 0 }}>Save</Btn>
               </>
             ) : (
@@ -2856,12 +2857,12 @@ function DevicesCard ({ show = false }) {
                 <span style={{ color: colors.text.primary, fontWeight: 500, flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{d.label}</span>
                 {d.self && <span style={{ color: colors.text.muted, fontSize: 12 }}>this device</span>}
                 {d.self && (
-                  <button onClick={() => startEdit(d.label)} aria-label='Rename this device' style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 4, display: 'inline-flex', flexShrink: 0 }}>
+                  <button onClick={() => startEdit(d.label)} aria-label='Rename this device' style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 4, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
                     <PencilSimple size={16} color={colors.text.muted} />
                   </button>
                 )}
                 {!d.self && (
-                  <button onClick={() => { haptic('light'); askRemoveDevice(d) }} aria-label='Remove this device' style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 4, display: 'inline-flex', flexShrink: 0 }}>
+                  <button onClick={() => { haptic('light'); askRemoveDevice(d) }} aria-label='Remove this device' style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 4, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
                     <Trash size={16} color={colors.text.muted} />
                   </button>
                 )}
@@ -3432,7 +3433,7 @@ function CycleSettings ({ onClose, onSaved, onFlower, scrollTo, onScrolled, them
           look to see what leaves the phone. */}
       <SeederCard />
       <CollapsibleCard title='Backup & restore' icon={Database} open={openSection.data} onToggle={() => toggleSection('data')}>
-        <div className='readable' style={{ display: 'flex', flexDirection: 'column', gap: spacing.sm }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: spacing.sm }}>
           <div style={{ color: colors.text.muted, fontSize: 12 }}>Your phone's own backup (iCloud or Google) does <strong style={{ color: colors.text.secondary, fontWeight: 500 }}>not</strong> include your cycle log. That is deliberate: it keeps your log off servers you do not control. A backup you make here is how you keep a copy, and you choose where it goes. A new phone starts empty: link it under Your devices, or import a backup there, before you reset the old one.</div>
           <PasswordField label='Backup password (optional)' value={exportPw} onChange={setExportPw} show={showPw} onShow={setShowPw} autoComplete='new-password' />
           {exportPw && <PasswordField label='Repeat the password' value={exportPw2} onChange={setExportPw2} show={showPw} autoComplete='new-password' />}
@@ -3582,7 +3583,7 @@ function Popup ({ title, text, error, busy = false, confirmLabel, onConfirm, onC
     return () => { window.removeEventListener('keydown', onKey, true); if (before?.isConnected && before !== document.body) before.focus() }
   }, [])
   return createPortal(
-    <div className='readable' style={{ position: 'fixed', inset: 0, zIndex: 80, background: 'rgba(0,0,0,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: spacing.lg }}>
+    <div style={{ position: 'fixed', inset: 0, zIndex: 80, background: 'rgba(0,0,0,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: spacing.lg }}>
       <div ref={box} data-popup tabIndex={-1} role={error ? 'alertdialog' : 'dialog'} aria-modal='true' aria-labelledby={id + 't'} aria-describedby={id + 'd'} style={{ ...card, outline: 'none', maxWidth: 400, width: '100%', maxHeight: '100%', overflowY: 'auto', textAlign: 'center', display: 'flex', flexDirection: 'column', gap: spacing.md }}>
         {busy
           ? <span style={{ width: 28, height: 28, margin: '0 auto', borderRadius: '50%', border: `3px solid ${colors.border}`, borderTopColor: colors.primary, animation: 'pearpetal-spin 0.8s linear infinite' }} />
@@ -3631,7 +3632,7 @@ function ImportPasswordSheet ({ busy, onSubmit, onClose }) {
   return (
     <BottomSheet onClose={onClose} locked={busy}>
       {(close) => (
-        <div className='readable' onKeyDown={(e) => { if (e.key === 'Escape') close() }} style={{ display: 'flex', flexDirection: 'column', gap: spacing.md }}>
+        <div onKeyDown={(e) => { if (e.key === 'Escape') close() }} style={{ display: 'flex', flexDirection: 'column', gap: spacing.md }}>
           <div style={{ fontSize: 16, fontWeight: 600, textAlign: 'center' }}>Encrypted backup</div>
           <div style={{ color: colors.text.secondary, fontSize: 14, textAlign: 'center' }}>Enter the password this backup was saved with.</div>
           <PasswordField label='Backup password' value={pw} onChange={setPw} show={show} onShow={setShow} onEnter={go} autoFocus autoComplete='off' />
@@ -3724,7 +3725,7 @@ function PeriodSheet ({ defaultStart, editing, onClose, onSaved }) {
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
   const movedStart = !!editing && start !== editing.start
-  const field = { background: colors.surface.input, color: colors.text.primary, border: `1px solid ${colors.border}`, borderRadius: radius.md, padding: `8px 10px`, fontSize: 15 }
+  const field = { background: colors.surface.input, color: colors.text.primary, border: `1px solid ${colors.edge}`, borderRadius: radius.md, padding: `8px 10px`, fontSize: 16 }
   return (
     <BottomSheet onClose={onClose}>
       {(close) => {
@@ -4036,7 +4037,7 @@ function BottomNav ({ active, onTab, tabs = NAV_TABS }) {
             <span style={{ display: 'flex', transform: on ? 'scale(1.12)' : 'scale(1)', transition: 'transform 220ms cubic-bezier(0.2,0.8,0.2,1)' }}>
               <Icon size={22} weight={on ? 'fill' : 'regular'} />
             </span>
-            <span style={{ fontSize: 11, fontWeight: on ? 600 : 400 }}>{t.label}</span>
+            <span style={{ fontSize: 12, fontWeight: on ? 600 : 400 }}>{t.label}</span>
           </button>
         )
       })}
