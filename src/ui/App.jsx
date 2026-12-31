@@ -32,6 +32,9 @@ const FLOWS = [
   { key: 'heavy', label: 'Heavy' },
 ]
 const SYMPTOMS = ['cramps', 'headache', 'fatigue', 'bloating', 'tender-breasts', 'nausea', 'backache', 'acne']
+const capital = (s) => s.charAt(0).toUpperCase() + s.slice(1)
+// 'tender-breasts' is what the log stores, 'Tender breasts' what people read.
+const tagLabel = (tag) => capital(String(tag).replaceAll('-', ' '))
 
 // --- About + donation (suite config, shared across PeerLoom apps) ------------
 // Stamped from app.json's expo.version by scripts/build-ui.mjs at bundle time.
@@ -1157,8 +1160,8 @@ function PartnerDayRow ({ row, today }) {
     <div style={{ ...card, padding: spacing.md, display: 'flex', flexDirection: 'column', gap: note ? spacing.sm : 0 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: spacing.md }}>
         <span style={{ width: 12, height: 12, borderRadius: radius.full, background: row.flow ? colors.flow.medium : colors.track, flexShrink: 0 }} />
-        <span style={{ color: colors.text.primary, fontWeight: 500, width: 104 }}>{row.date === today ? 'Today' : fmtDate(row.date)}</span>
-        <span style={{ color: colors.text.secondary, fontSize: 13, flex: 1 }}>{[row.flow && 'Flow', ...(row.symptomTags || [])].filter(Boolean).join(' · ') || '-'}</span>
+        <span style={{ color: colors.text.primary, fontWeight: 500, minWidth: 104, whiteSpace: 'nowrap' }}>{row.date === today ? 'Today' : fmtDate(row.date)}</span>
+        <span style={{ color: colors.text.secondary, fontSize: 13, flex: 1 }}>{[row.flow && 'Flow', ...(row.symptomTags || []).map(tagLabel)].filter(Boolean).join(' · ') || '-'}</span>
       </div>
       {note && (
         // Their own words, so it is set apart from the tags rather than joined to
@@ -1409,7 +1412,7 @@ function daySummaryText (row) {
 function dayWords (iso, { pred, row, today, marks = projectCalendar(pred, iso, iso) }) {
   const bleeding = !!row && BLEEDING.has(row.flow)
   const expected = !bleeding && marks.period.has(iso)
-  const day = new Date(iso + 'T00:00:00Z').toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC' })
+  const day = new Date(iso + 'T00:00:00Z').toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', ...yearOf(iso), timeZone: 'UTC' })
   return [
     day, iso === today && 'today',
     bleeding ? 'period' : expected ? 'period expected' : marks.fertile.has(iso) && 'fertile',
@@ -1577,7 +1580,7 @@ function DayEditorSheet ({ date, setDate, onSaved, onClose, onEditPeriod }) {
               <div>
                 <div style={{ fontSize: 13, color: colors.text.muted, marginBottom: spacing.sm }}>Symptoms</div>
                 <div style={{ display: 'flex', gap: spacing.sm, flexWrap: 'wrap' }}>
-                  {SYMPTOMS.map((s) => <Chip key={s} active={(row.symptoms || []).includes(s)} onClick={() => toggleSymptom(s)}>{s}</Chip>)}
+                  {SYMPTOMS.map((s) => <Chip key={s} active={(row.symptoms || []).includes(s)} onClick={() => toggleSymptom(s)}>{tagLabel(s)}</Chip>)}
                 </div>
               </div>
               <div>
@@ -1628,9 +1631,9 @@ function RecentDays ({ days, notedDates, onPick }) {
       {days.map((d) => (
         <button key={d.date} onClick={() => onPick(d.date)} style={{ ...card, padding: spacing.md, display: 'flex', alignItems: 'center', gap: spacing.md, textAlign: 'left' }}>
           <span style={{ width: 12, height: 12, borderRadius: radius.full, background: d.flow ? flowColor(d.flow) : colors.track, flexShrink: 0 }} />
-          <span style={{ color: colors.text.primary, fontWeight: 500, width: 104, display: 'flex', alignItems: 'center', gap: spacing.xs }}>{d.date === todayIso() ? 'Today' : fmtDate(d.date)}{notedDates?.has(d.date) && <NoteSharedMark />}</span>
+          <span style={{ color: colors.text.primary, fontWeight: 500, minWidth: 104, whiteSpace: 'nowrap', display: 'flex', alignItems: 'center', gap: spacing.xs }}>{d.date === todayIso() ? 'Today' : fmtDate(d.date)}{notedDates?.has(d.date) && <NoteSharedMark />}</span>
           <span style={{ color: colors.text.secondary, fontSize: 13, flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-            {[d.flow, ...(d.symptoms || [])].filter(Boolean).join(' · ') || '-'}
+            {[d.flow && FLOW_LABEL[d.flow], ...(d.symptoms || []).map(tagLabel)].filter(Boolean).join(' · ') || '-'}
           </span>
         </button>
       ))}
@@ -1674,7 +1677,9 @@ const TOGGLE_INSET = 74
 
 // --- cycle summary (owner's own prediction) ---------------------------------
 const PHASE_COLOR = { menstrual: colors.period, follicular: colors.accent, fertile: colors.primary, luteal: colors.text.secondary }
-function fmtDate (iso) { try { return new Date(iso + 'T00:00:00Z').toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' }) } catch { return iso } }
+// The year only when it is not this one.
+const yearOf = (iso) => (iso.slice(0, 4) === todayIso().slice(0, 4) ? {} : { year: 'numeric' })
+function fmtDate (iso) { try { return new Date(iso + 'T00:00:00Z').toLocaleDateString(undefined, { month: 'short', day: 'numeric', ...yearOf(iso), timeZone: 'UTC' }) } catch { return iso } }
 // When a partner's phone last wrote what this screen shows, in words.
 function updatedAgo (ms) {
   if (!ms) return ''
@@ -1700,7 +1705,7 @@ function shareTitle (s) {
 
 function sharedAt (ms) { try { return new Date(ms).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) } catch { return '' } }
 
-function sharedOn (ms) { try { return new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) } catch { return '' } }
+function sharedOn (ms) { try { return new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric', ...yearOf(String(new Date(ms).getFullYear())) }) } catch { return '' } }
 
 // Pregnancy (gestational) hero: replaces the cycle summary when the goal is
 // Pregnant. Shows the bloom-by-gestation dial + weeks/trimester/due-date.
@@ -1945,7 +1950,9 @@ function ViewToggle ({ value, onChange }) {
 // today cell to select it for the day editor. Predicted marks come from
 // projectCalendar; logged bleeding days are period too (the log is authoritative
 // for the past).
-const WEEKDAYS = ['S', 'M', 'T', 'W', 'T', 'F', 'S']
+// The first day of the week as set on the phone, 0 is Sunday (see app/index.tsx).
+const WEEK_START = ((typeof window !== 'undefined' && window.__pearFirstWeekday) || 1) - 1
+const WEEKDAYS = Array.from({ length: 7 }, (_, i) => new Date(Date.UTC(2026, 0, 4 + WEEK_START + i)).toLocaleDateString(undefined, { weekday: 'narrow', timeZone: 'UTC' }))
 // Each kind of day has its own shape, not only its own colour.
 const CAL_MARK = {
   period: { background: colors.period, border: `2px solid ${colors.period}`, color: colors.onPeriod },
@@ -1966,7 +1973,7 @@ function LegendSwatch ({ mark, children, label }) {
 function MonthGrid ({ monthIso, pred, daysByIso, selected, today, onPick, swiped }) {
   const [y, m] = monthIso.split('-').map(Number)
   const daysInMonth = new Date(Date.UTC(y, m, 0)).getUTCDate()
-  const startWeekday = new Date(Date.UTC(y, m - 1, 1)).getUTCDay()
+  const startWeekday = (new Date(Date.UTC(y, m - 1, 1)).getUTCDay() - WEEK_START + 7) % 7
   const marks = projectCalendar(pred, `${monthIso.slice(0, 7)}-01`, `${monthIso.slice(0, 7)}-${pad2(daysInMonth)}`)
   const cells = []
   for (let i = 0; i < startWeekday; i++) cells.push(null)
