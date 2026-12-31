@@ -32,6 +32,7 @@ const FLOWS = [
   { key: 'heavy', label: 'Heavy' },
 ]
 const SYMPTOMS = ['cramps', 'headache', 'fatigue', 'bloating', 'tender-breasts', 'nausea', 'backache', 'acne']
+const MOODS = ['happy', 'calm', 'sensitive', 'irritable', 'sad', 'anxious']
 const capital = (s) => s.charAt(0).toUpperCase() + s.slice(1)
 // 'tender-breasts' is what the log stores, 'Tender breasts' what people read.
 const tagLabel = (tag) => capital(String(tag).replaceAll('-', ' '))
@@ -127,16 +128,18 @@ function Btn ({ children, onClick, kind = 'primary', style, disabled }) {
 // Shared bottom-sheet chrome: slides up on open, slides down on dismiss (backdrop
 // tap or the `close` passed to children). children is a render function receiving
 // the animated close, so a sheet's own Cancel/Done buttons animate out too.
-function BottomSheet ({ onClose, children, maxWidth = 460, locked = false }) {
+function BottomSheet ({ onClose, children, maxWidth = 460, locked = false, onLocked }) {
   const [closing, setClosing] = useState(false)
   const done = useRef(false)
   const lockedRef = useRef(locked)
   lockedRef.current = locked
+  const onLockedRef = useRef(null)
+  onLockedRef.current = onLocked
   const timer = useRef(null)
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current) }, [])
   const close = useCallback((force) => {
     if (done.current) return
-    if (lockedRef.current && force !== true) return
+    if (lockedRef.current && force !== true) { onLockedRef.current?.(); return }
     done.current = true
     setClosing(true)
     timer.current = setTimeout(onClose, 190)
@@ -156,7 +159,7 @@ function BottomSheet ({ onClose, children, maxWidth = 460, locked = false }) {
   useEffect(() => { if (shown) document.activeElement?.scrollIntoView({ block: 'nearest' }) }, [shown?.height])
   return (
     <div onClick={() => close()} style={{ position: 'fixed', left: 0, right: 0, top: shown ? shown.top : 0, height: shown ? shown.height : '100%', zIndex: 60, background: 'rgba(0,0,0,0.55)', display: 'flex', alignItems: 'flex-end', animation: `pearpetal-overlay-${closing ? 'out' : 'in'} 200ms ease forwards` }}>
-      <div onClick={(e) => e.stopPropagation()} style={{ width: '100%', maxWidth, margin: '0 auto', background: colors.surface.card, borderTopLeftRadius: radius.xl, borderTopRightRadius: radius.xl, border: `1px solid ${colors.border}`, padding: spacing.lg, paddingBottom: shown ? spacing.lg : `calc(${spacing.lg}px + var(--pear-safe-bottom))`, ...(shown && { maxHeight: 'calc(100% - var(--pear-safe-top))', overflowY: 'auto' }), display: 'flex', flexDirection: 'column', gap: spacing.md, animation: `pearpetal-sheet-${closing ? 'down' : 'up'} ${closing ? 190 : 260}ms cubic-bezier(0.32,0.72,0,1) forwards` }}>
+      <div onClick={(e) => e.stopPropagation()} style={{ width: '100%', maxWidth, margin: '0 auto', background: colors.surface.card, borderTopLeftRadius: radius.xl, borderTopRightRadius: radius.xl, border: `1px solid ${colors.border}`, padding: spacing.lg, paddingBottom: shown ? spacing.lg : `calc(${spacing.lg}px + var(--pear-safe-bottom))`, maxHeight: 'calc(100% - var(--pear-safe-top))', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: spacing.md, animation: `pearpetal-sheet-${closing ? 'down' : 'up'} ${closing ? 190 : 260}ms cubic-bezier(0.32,0.72,0,1) forwards` }}>
         {children(close)}
       </div>
     </div>
@@ -1405,6 +1408,8 @@ function daySummaryText (row) {
   if (row?.flow) bits.push(`${FLOW_LABEL[row.flow] || row.flow} flow`)
   const n = (row?.symptoms || []).length
   if (n) bits.push(`${n} symptom${n === 1 ? '' : 's'}`)
+  bits.push(...(row?.mood || []).map(tagLabel))
+  if (typeof row?.bbt === 'number') bits.push(tempLabel(row.bbt))
   if (row?.notes) bits.push('note')
   return bits.join(' · ')
 }
@@ -1419,6 +1424,19 @@ function dayWords (iso, { pred, row, today, marks = projectCalendar(pred, iso, i
     marks.ovulation.has(iso) && 'ovulation estimate',
     iso <= today && (daySummaryText(row).replaceAll(' · ', ', ') || 'nothing logged'),
   ].filter(Boolean).join(', ')
+}
+// Temperatures are stored in Celsius and shown in the unit chosen on this phone.
+const TEMP_UNIT_KEY = 'pearpetal:tempUnit'
+const fahrenheit = () => { try { return (localStorage.getItem(TEMP_UNIT_KEY) || (window.__pearFahrenheit ? 'F' : 'C')) === 'F' } catch { return false } }
+const tempNumber = (c, f = fahrenheit()) => (typeof c === 'number' ? (f ? c * 1.8 + 32 : c).toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 2, numberingSystem: 'latn' }) : '')
+const tempLabel = (c) => `${tempNumber(c)} °${fahrenheit() ? 'F' : 'C'}`
+const TEMP_MIN = 34, TEMP_MAX = 42
+// '' gives null (nothing entered), a number out of range or no number gives undefined.
+function parseTemp (text, f) {
+  if (!text.trim()) return null
+  const n = Number(text.trim().replace(',', '.'))
+  const c = Math.round((f ? (n - 32) / 1.8 : n) * 1000) / 1000
+  return c >= TEMP_MIN && c <= TEMP_MAX ? c : undefined
 }
 // Marks a day whose note a partner can read (share:notedDates). Next to the date
 // rather than the note, since the lists show no note text.
@@ -1450,6 +1468,9 @@ function DaySummaryBar ({ date, row, noteShared, onOpen }) {
 function DayEditorSheet ({ date, setDate, onSaved, onClose, onEditPeriod }) {
   const [row, setRow] = useState(null)
   const [notes, setNotes] = useState('')
+  const [temp, setTemp] = useState('')
+  const [inF, setInF] = useState(fahrenheit)
+  const [tempErr, setTempErr] = useState(false)
   const [saved, setSaved] = useState(false)
   const [confirmDel, setConfirmDel] = useState(false)
   // Whether a partner can read THIS day's note: one is already on a live share, or
@@ -1467,6 +1488,10 @@ function DayEditorSheet ({ date, setDate, onSaved, onClose, onEditPeriod }) {
   const loadSeq = useRef(0)
   const savingCount = useRef(0)
   const notesRef = useRef(notes)
+  const bbt = parseTemp(temp, inF)
+  const tempEdited = useRef(false)
+  const bbtRef = useRef(bbt)
+  bbtRef.current = bbt
   const rowRef = useRef(row)
   const dateRef = useRef(date)
   notesRef.current = notes
@@ -1474,12 +1499,14 @@ function DayEditorSheet ({ date, setDate, onSaved, onClose, onEditPeriod }) {
   dateRef.current = date
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
 
+  const showTemp = (c) => { tempEdited.current = false; setTemp(tempNumber(c)) }
   const load = useCallback(async () => {
     const seq = ++loadSeq.current
     const r = await call('day:get', { date }).catch(() => null)
     if (!mounted.current || seq !== loadSeq.current) return
     setRow(r || { date, flow: null, symptoms: [] })
     setNotes(r?.notes || '')
+    showTemp(r?.bbt)
   }, [date])
   useEffect(() => { load() }, [load])
   useEffect(() => {
@@ -1498,12 +1525,18 @@ function DayEditorSheet ({ date, setDate, onSaved, onClose, onEditPeriod }) {
     setRow(r || { date, flow: null, symptoms: [] })
     const typingNote = typeof document !== 'undefined' && document.activeElement && document.activeElement.tagName === 'TEXTAREA'
     if (!typingNote) setNotes(r?.notes || '')
+    if (!tempEdited.current) showTemp(r?.bbt)
   }), [date])
 
+  // One after the other: leaving a field and tapping a button save at nearly the
+  // same moment, and each save rewrites the whole day.
+  const lastSave = useRef(Promise.resolve())
   const save = async (patch, prev, targetDate = date) => {
     savingCount.current++
     try {
-      await call('day:set', { date: targetDate, ...patch })
+      const mine = lastSave.current.then(() => call('day:set', { date: targetDate, ...patch }))
+      lastSave.current = mine.catch(() => {})
+      await mine
       if (mounted.current) { setSaveErr(''); flash() }
     } catch (e) {
       if (mounted.current) { if (prev) setRow(prev); setSaveErr(e.message || 'Could not save that.') }
@@ -1517,12 +1550,28 @@ function DayEditorSheet ({ date, setDate, onSaved, onClose, onEditPeriod }) {
     setRow({ ...row, flow }) // Chip fires the haptic tick on tap
     await save({ flow }, prev)
   }
-  const toggleSymptom = async (s) => {
-    const has = (row.symptoms || []).includes(s)
-    const symptoms = has ? row.symptoms.filter((x) => x !== s) : [...(row.symptoms || []), s]
+  const toggleTag = async (field, s) => {
+    const tags = row[field] || []
+    const patch = { [field]: tags.includes(s) ? tags.filter((x) => x !== s) : [...tags, s] }
     const prev = row
-    setRow({ ...row, symptoms }) // Chip fires the haptic tick on tap
-    await save({ symptoms }, prev)
+    setRow({ ...row, ...patch }) // Chip fires the haptic tick on tap
+    await save(patch, prev)
+  }
+  const saveTemp = () => {
+    if (!tempEdited.current || !rowRef.current) return
+    if (bbtRef.current === undefined) { setTempErr(true); return }
+    const was = rowRef.current.bbt ?? null
+    showTemp(bbtRef.current)
+    if (bbtRef.current === was) return
+    rowRef.current = { ...rowRef.current, bbt: bbtRef.current }
+    setRow(rowRef.current)
+    save({ bbt: bbtRef.current }, null, dateRef.current)
+  }
+  const switchUnit = () => {
+    try { localStorage.setItem(TEMP_UNIT_KEY, inF ? 'C' : 'F') } catch {}
+    setInF(!inF)
+    // A number typed just now stays as typed, a saved one is converted.
+    if (!tempEdited.current) setTemp(tempNumber(row?.bbt, !inF))
   }
   const flushNotes = () => {
     const curNotes = notesRef.current
@@ -1537,7 +1586,7 @@ function DayEditorSheet ({ date, setDate, onSaved, onClose, onEditPeriod }) {
     if (rowRef.current) rowRef.current = { ...rowRef.current, notes: curNotes }
     await save({ notes: curNotes }, null, dateRef.current)
   }
-  const handleSheetClose = useCallback(() => { flushNotes(); onClose() }, [onClose])
+  const handleSheetClose = useCallback(() => { flushNotes(); saveTemp(); onClose() }, [onClose])
   const flash = () => { setSaved(true); setTimeout(() => setSaved(false), 1200); onSaved && onSaved() }
   // Switching days inside the sheet must not leave a confirm armed for the day
   // you just left, which would remove the wrong one.
@@ -1555,12 +1604,13 @@ function DayEditorSheet ({ date, setDate, onSaved, onClose, onEditPeriod }) {
   }
 
   return (
-    <BottomSheet onClose={handleSheetClose}>
+    <>
+    <BottomSheet onClose={handleSheetClose} locked={bbt === undefined} onLocked={() => setTempErr(true)}>
       {(close) => (
         <>
           {saveErr && <div style={{ color: colors.warn, fontSize: 13, textAlign: 'center' }}>{saveErr}</div>}
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm, position: 'sticky', top: 0, zIndex: 1, background: colors.surface.card, margin: `-${spacing.md}px 0 -${spacing.sm}px`, padding: `${spacing.md}px 0 ${spacing.sm}px` }}>
-            <input type='date' value={date} max={todayIso()} onChange={(e) => { if (e.target.value) { flushNotes(); setDate(e.target.value) } }}
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm, position: 'sticky', top: -spacing.lg, zIndex: 1, background: colors.surface.card, margin: `-${spacing.lg}px 0 -${spacing.sm}px`, padding: `${spacing.lg}px 0 ${spacing.sm}px` }}>
+            <input type='date' aria-label='Day' value={date} max={todayIso()} onChange={(e) => { if (e.target.value) { flushNotes(); saveTemp(); setDate(e.target.value) } }}
               style={{ background: colors.surface.input, color: colors.text.primary, border: `1px solid ${colors.edge}`, borderRadius: radius.md, padding: `6px 10px` }} />
             <span style={{ display: 'flex', alignItems: 'center', gap: spacing.md }}>
               <span style={{ color: colors.success, fontSize: 13, opacity: saved ? 1 : 0, transition: 'opacity 200ms' }}>Saved</span>
@@ -1580,12 +1630,27 @@ function DayEditorSheet ({ date, setDate, onSaved, onClose, onEditPeriod }) {
               <div>
                 <div style={{ fontSize: 13, color: colors.text.muted, marginBottom: spacing.sm }}>Symptoms</div>
                 <div style={{ display: 'flex', gap: spacing.sm, flexWrap: 'wrap' }}>
-                  {SYMPTOMS.map((s) => <Chip key={s} active={(row.symptoms || []).includes(s)} onClick={() => toggleSymptom(s)}>{tagLabel(s)}</Chip>)}
+                  {SYMPTOMS.map((s) => <Chip key={s} active={(row.symptoms || []).includes(s)} onClick={() => toggleTag('symptoms', s)}>{tagLabel(s)}</Chip>)}
+                </div>
+              </div>
+              <div>
+                <div style={{ fontSize: 13, color: colors.text.muted, marginBottom: spacing.sm }}>Mood</div>
+                <div style={{ display: 'flex', gap: spacing.sm, flexWrap: 'wrap' }}>
+                  {MOODS.map((m) => <Chip key={m} active={(row.mood || []).includes(m)} onClick={() => toggleTag('mood', m)}>{tagLabel(m)}</Chip>)}
+                </div>
+              </div>
+              <div>
+                <label htmlFor='day-temp' style={{ display: 'block', fontSize: 13, color: colors.text.muted, marginBottom: spacing.sm }}>Temperature on waking (BBT)</label>
+                <div style={{ display: 'flex', gap: spacing.sm }}>
+                  <input id='day-temp' type='text' inputMode='decimal' value={temp} maxLength={6} placeholder={tempNumber(36.5, inF)} onChange={(e) => { tempEdited.current = true; setTemp(e.target.value) }} onBlur={saveTemp}
+                    style={{ width: 104, background: colors.surface.input, color: colors.text.primary, border: `1px solid ${colors.edge}`, borderRadius: radius.md, padding: `6px 10px` }} />
+                  {/* mousedown: the field keeps the focus, so it is not checked before the unit is right. */}
+                  <button onMouseDown={(e) => e.preventDefault()} onClick={() => { haptic('light'); switchUnit() }} aria-label={inF ? 'Fahrenheit, change to Celsius' : 'Celsius, change to Fahrenheit'} style={{ background: 'none', color: colors.text.primary, border: `1px solid ${colors.edge}`, borderRadius: radius.md, padding: 0, fontSize: 15, fontWeight: 500 }}>°{inF ? 'F' : 'C'}</button>
                 </div>
               </div>
               <div>
                 <div style={{ fontSize: 13, color: colors.text.muted, marginBottom: spacing.sm }}>Notes</div>
-                <textarea value={notes} onChange={(e) => setNotes(e.target.value)} onBlur={saveNotes} rows={2} placeholder={notesShared ? 'Shared with your partner' : 'Private to your devices'}
+                <textarea aria-label='Notes' value={notes} onChange={(e) => setNotes(e.target.value)} onBlur={saveNotes} rows={2} placeholder={notesShared ? 'Shared with your partner' : 'Private to your devices'}
                   style={{ width: '100%', background: colors.surface.input, color: colors.text.primary, border: `1px solid ${colors.edge}`, borderRadius: radius.lg, padding: spacing.md, resize: 'none' }} />
                 {notesShared && (
                   <div style={{ color: colors.text.muted, fontSize: 12, marginTop: spacing.xs, lineHeight: 1.45 }}>
@@ -1596,30 +1661,37 @@ function DayEditorSheet ({ date, setDate, onSaved, onClose, onEditPeriod }) {
               {/* Logging flow starts a period implicitly, so this is the correction
                   path (wrong dates, a period you never logged). Hands off to the
                   period sheet only once this one has slid away - never stacked. */}
-              {onEditPeriod && (
-                <button onClick={() => { haptic('light'); onEditPeriod(); close() }} style={{ alignSelf: 'center', background: 'none', border: 'none', color: colors.primary, fontSize: 13, padding: spacing.xs, cursor: 'pointer' }}>Set period dates ›</button>
-              )}
+              {/* One row, so the sheet keeps its height when the first entry
+                  brings up the second link. */}
+              <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between' }}>
+                {onEditPeriod && (
+                  <button onClick={() => { haptic('light'); onEditPeriod(); close() }} style={{ background: 'none', border: 'none', color: colors.primary, fontSize: 13, padding: spacing.xs, cursor: 'pointer' }}>Set period dates ›</button>
+                )}
+                {anythingLogged && !confirmDel && (
+                  <button onClick={() => { haptic('light'); setDelErr(''); setConfirmDel(true) }} style={{ background: 'none', border: 'none', color: colors.error, fontSize: 13, padding: spacing.xs, cursor: 'pointer' }}>Remove this day</button>
+                )}
+              </div>
               {/* Confirmed in place rather than in a second sheet: the period
                   hand-off above closes this one first because stacked sheets
                   misbehave, and a confirm has to keep the day it belongs to on
                   screen. */}
-              {anythingLogged && (confirmDel ? (
+              {anythingLogged && confirmDel && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: spacing.sm, borderTop: `1px solid ${colors.divider}`, paddingTop: spacing.md }}>
                   <div style={{ color: colors.text.secondary, fontSize: 13, textAlign: 'center', lineHeight: 1.5 }}>
-                    {date === todayIso() ? 'Remove everything logged today?' : `Remove everything logged on ${fmtDate(date)}?`} The flow, symptoms and notes on this day go.{notesShared && row.notes ? ' Your partner could read this note and may keep it.' : ''} A period you logged stays in Your periods. An encrypted old copy stays inside the app on each of your phones until you use Erase everything there, or remove a linked device and then delete the older copy.
+                    {date === todayIso() ? 'Remove everything logged today?' : `Remove everything logged on ${fmtDate(date)}?`} The flow, symptoms, mood, temperature and notes on this day go.{notesShared && row.notes ? ' Your partner could read this note and may keep it.' : ''} A period you logged stays in Your periods. An encrypted old copy stays inside the app on each of your phones until you use Erase everything there, or remove a linked device and then delete the older copy.
                   </div>
                   <Btn onClick={() => removeDay(close)} disabled={removing} style={{ background: colors.error, opacity: removing ? 0.6 : 1 }}>{removing ? 'Removing…' : 'Remove'}</Btn>
                   <Btn kind='ghost' onClick={() => setConfirmDel(false)}>Keep it</Btn>
                 </div>
-              ) : (
-                <button onClick={() => { haptic('light'); setDelErr(''); setConfirmDel(true) }} style={{ alignSelf: 'center', background: 'none', border: 'none', color: colors.error, fontSize: 13, padding: spacing.xs, cursor: 'pointer' }}>Remove this day</button>
-              ))}
+              )}
               {delErr && <div style={{ color: colors.warn, fontSize: 13, textAlign: 'center' }}>{delErr}</div>}
             </>
           )}
         </>
       )}
     </BottomSheet>
+    {tempErr && <Popup title='Check the temperature' text={`Enter a number between ${tempNumber(TEMP_MIN, inF)} and ${tempNumber(TEMP_MAX, inF)} °${inF ? 'F' : 'C'}, or leave the field empty. Tap °${inF ? 'F' : 'C'} next to it to change the unit.`} error onClose={() => setTempErr(false)} />}
+    </>
   )
 }
 
@@ -1633,7 +1705,7 @@ function RecentDays ({ days, notedDates, onPick }) {
           <span style={{ width: 12, height: 12, borderRadius: radius.full, background: d.flow ? flowColor(d.flow) : colors.track, flexShrink: 0 }} />
           <span style={{ color: colors.text.primary, fontWeight: 500, minWidth: 104, whiteSpace: 'nowrap', display: 'flex', alignItems: 'center', gap: spacing.xs }}>{d.date === todayIso() ? 'Today' : fmtDate(d.date)}{notedDates?.has(d.date) && <NoteSharedMark />}</span>
           <span style={{ color: colors.text.secondary, fontSize: 13, flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-            {[d.flow && FLOW_LABEL[d.flow], ...(d.symptoms || []).map(tagLabel)].filter(Boolean).join(' · ') || '-'}
+            {[d.flow && FLOW_LABEL[d.flow], ...(d.symptoms || []).map(tagLabel), ...(d.mood || []).map(tagLabel), typeof d.bbt === 'number' && tempLabel(d.bbt)].filter(Boolean).join(' · ') || '-'}
           </span>
         </button>
       ))}
