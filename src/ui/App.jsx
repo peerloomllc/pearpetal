@@ -178,7 +178,14 @@ function BottomSheet ({ label, onClose, children, maxWidth = 460, locked = false
     vv.addEventListener('scroll', fit)
     return () => { vv.removeEventListener('resize', fit); vv.removeEventListener('scroll', fit) }
   }, [])
-  useEffect(() => { if (shown) document.activeElement?.scrollIntoView({ block: 'nearest' }) }, [shown?.height])
+  // Once more when it stands still: the sheet can still shrink after the first one.
+  useEffect(() => {
+    if (!shown) return
+    const show = () => document.activeElement?.scrollIntoView({ block: 'nearest' })
+    show()
+    const t = setTimeout(show, 300)
+    return () => clearTimeout(t)
+  }, [shown?.height])
   return (
     <div onClick={() => close()} style={{ position: 'fixed', left: 0, right: 0, top: shown ? shown.top : 0, height: shown ? shown.height : '100%', zIndex: 60, background: 'rgba(0,0,0,0.55)', display: 'flex', alignItems: 'flex-end', animation: `pearpetal-overlay-${closing ? 'out' : 'in'} 200ms ease forwards` }}>
       <div ref={box} data-popup tabIndex={-1} role='dialog' aria-modal='true' aria-label={label} onClick={(e) => e.stopPropagation()} style={{ outline: 'none', width: '100%', maxWidth, margin: '0 auto', background: colors.surface.card, borderTopLeftRadius: radius.xl, borderTopRightRadius: radius.xl, border: `1px solid ${colors.border}`, padding: spacing.lg, paddingBottom: shown ? spacing.lg : `calc(${spacing.lg}px + var(--pear-safe-bottom))`, maxHeight: 'calc(100% - var(--pear-safe-top))', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: spacing.md, animation: `pearpetal-sheet-${closing ? 'down' : 'up'} ${closing ? 190 : 260}ms cubic-bezier(0.32,0.72,0,1) forwards` }}>
@@ -1391,9 +1398,9 @@ function PartnerView ({ groupId, onClose, onLeft }) {
 }
 function Row ({ label, value, accent }) {
   return (
-    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+    <div style={{ display: 'flex', flexWrap: 'wrap', columnGap: spacing.md, justifyContent: 'space-between', alignItems: 'center' }}>
       <span style={{ color: accent ? colors.primary : colors.text.secondary, fontSize: 14 }}>{label}</span>
-      <span style={{ color: accent ? colors.primary : colors.text.primary, fontWeight: accent ? 600 : 500 }}>{value}</span>
+      <span style={{ marginLeft: 'auto', textAlign: 'right', color: accent ? colors.primary : colors.text.primary, fontWeight: accent ? 600 : 500 }}>{value}</span>
     </div>
   )
 }
@@ -1613,7 +1620,7 @@ function DayEditorSheet ({ date, setDate, onSaved, onClose, onEditPeriod }) {
         <>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm, position: 'sticky', top: -spacing.lg, zIndex: 1, background: colors.surface.card, margin: `-${spacing.lg}px 0 -${spacing.sm}px`, padding: `${spacing.lg}px 0 ${spacing.sm}px` }}>
             <input type='date' aria-label='Day' value={date} max={todayIso()} onChange={(e) => { if (e.target.value) { flushNotes(); saveTemp(); setDate(e.target.value) } }}
-              style={{ background: colors.surface.input, color: colors.text.primary, border: `1px solid ${colors.edge}`, borderRadius: radius.md, padding: `6px 10px` }} />
+              style={{ background: colors.surface.input, color: colors.text.primary, border: `1px solid ${colors.edge}`, borderRadius: radius.md, padding: `6px 10px`, minWidth: 180 }} />
             <span style={{ display: 'flex', alignItems: 'center', gap: spacing.md }}>
               <span style={{ color: colors.success, fontSize: 13, opacity: saved ? 1 : 0, transition: 'opacity 200ms' }}>Saved</span>
               <button onClick={() => { haptic('light'); close() }} style={{ background: 'none', border: 'none', color: colors.primary, fontSize: 15, fontWeight: 500, padding: spacing.xs, cursor: 'pointer' }}>Done</button>
@@ -2268,7 +2275,7 @@ function PregnancySetup ({ prefs, save }) {
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm }}>
         <span style={{ color: colors.text.secondary, fontSize: 14 }}>First day of your last period</span>
         <input type='date' value={lmp} max={todayIso()} onChange={(e) => save({ pregnancy: { lmp: e.target.value } })}
-          style={{ background: colors.surface.input, color: colors.text.primary, border: `1px solid ${colors.edge}`, borderRadius: radius.md, padding: `6px 10px` }} />
+          style={{ background: colors.surface.input, color: colors.text.primary, border: `1px solid ${colors.edge}`, borderRadius: radius.md, padding: `6px 10px`, minWidth: 180 }} />
       </div>
       {due
         ? <div style={{ color: colors.text.secondary, fontSize: 13 }}>Estimated due date: <span style={{ color: colors.text.primary, fontWeight: 500 }}>{fmtDate(due)}</span> (about 40 weeks). The dial now tracks your pregnancy.</div>
