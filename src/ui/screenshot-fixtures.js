@@ -56,7 +56,7 @@ const DAYS = [
   { date: '2026-06-28', flow: 'light', symptoms: ['headache'] },
   { date: '2026-06-29', flow: 'spotting', symptoms: [] },
   { date: '2026-07-04', flow: null, symptoms: ['bloating'], mood: ['calm'] },
-  { date: '2026-07-05', flow: null, symptoms: ['cramps', 'tender breasts'], mood: ['happy'], notes: 'Feeling good today.' },
+  { date: '2026-07-05', flow: null, symptoms: ['cramps', 'tender-breasts'], mood: ['happy'], notes: 'Feeling good today.' },
 ].map((d) => ({ ...d, deleted: false, pubkey: SELF, updatedAt: FROZEN_MS }))
 
 // One consistent prediction, computed by the real pure projection (frozen today).
@@ -77,7 +77,7 @@ const PARTNER_VIEW = {
   scope: 'full', ownerPubkey: OWNER, ownerName: 'Ada', ownerAvatar: null,
   phase: { phase: PRED.phase, dayOfCycle: PRED.dayOfCycle },
   predict: { nextPeriodStart: PRED.nextPeriodStart, fertileStart: PRED.fertileStart, fertileEnd: PRED.fertileEnd, ovulationEst: PRED.ovulationEst },
-  summary: SUMMARY, revoked: false, revokedAt: null,
+  summary: SUMMARY, revoked: false, revokedAt: null, connected: true,
 }
 
 const NOTIF = { enabled: true, discreet: false, period: true, fertility: true, dailyNote: true, noteTone: 'playful', time: '09:00', osGranted: true, permissionDenied: false }
