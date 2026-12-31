@@ -18,7 +18,7 @@ export const colors = {
   text: { primary: v('text-primary'), secondary: v('text-secondary'), muted: v('text-muted'), onPrimary: v('text-on-primary') },
   surface: { base: v('surface-base'), card: v('surface-card'), elevated: v('surface-elevated'), input: v('surface-input') },
   border: v('border'), edge: v('edge'), divider: v('divider'), track: v('track'),
-  period: v('period'),
+  period: v('period'), periodSoft: v('period-soft'), onPeriod: v('on-period'),
   // Flow intensity ramp (menstrual reds), reused by the day log dots.
   flow: { spotting: '#e8a0b0', light: '#e06377', medium: '#c8384f', heavy: '#96122b' },
   onFlow: { spotting: '#2a1119', light: '#2a1119', medium: '#ffffff', heavy: '#ffffff' },
@@ -30,14 +30,14 @@ const THEME_VARS = `
   --color-error:#f05c59; --color-warn:#ffb74d; --color-success:#7ec77a;
   --color-text-primary:#f4eef0; --color-text-secondary:#c6b8bd; --color-text-muted:#978b90; --color-text-on-primary:#2a1119;
   --color-surface-base:#140f11; --color-surface-card:#211a1d; --color-surface-elevated:#2c2328; --color-surface-input:#241c20;
-  --color-border:#42353a; --color-divider:#352a2e; --color-track:#4a3b41; --color-edge:#846974; --color-period:#e8718a;
+  --color-border:#42353a; --color-divider:#352a2e; --color-track:#4a3b41; --color-edge:#846974; --color-period:#e8718a; --color-period-soft:rgba(232,113,138,0.3); --color-on-period:#2a1119;
 }
 :root[data-theme="light"]{
   --color-primary:#b63d58; --color-primary-dark:#a63e57; --color-accent:#8a5aa0;
   --color-error:#c62828; --color-warn:#945d0c; --color-success:#2c7730;
   --color-text-primary:#241a1d; --color-text-secondary:#5a4a4f; --color-text-muted:#72656a; --color-text-on-primary:#ffffff;
   --color-surface-base:#faf4f5; --color-surface-card:#ffffff; --color-surface-elevated:#f2e9eb; --color-surface-input:#f3eaec;
-  --color-border:#e2d3d7; --color-divider:#ece0e3; --color-track:#d8c7cc; --color-edge:#a37b87; --color-period:#c8384f;
+  --color-border:#e2d3d7; --color-divider:#ece0e3; --color-track:#d8c7cc; --color-edge:#a37b87; --color-period:#c8384f; --color-period-soft:rgba(200,56,79,0.25); --color-on-period:#ffffff;
 }`
 
 const RESET = `
