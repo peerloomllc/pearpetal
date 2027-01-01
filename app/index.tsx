@@ -8,7 +8,7 @@
 // the wire proposal and TODO).
 
 import { useEffect, useRef, useState } from 'react'
-import { View, Text, Pressable, Platform, Share, StatusBar, BackHandler, AppState, Appearance, NativeModules, PixelRatio, useWindowDimensions } from 'react-native'
+import { View, Text, Pressable, Platform, Share, StatusBar, BackHandler, AppState, DeviceEventEmitter, Appearance, NativeModules, PixelRatio, useWindowDimensions } from 'react-native'
 import { WebView } from 'react-native-webview'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { Worklet } from 'react-native-bare-kit'
@@ -622,7 +622,7 @@ export default function Shell () {
   // Both start unknown/false so an app with the lock off is never delayed by it.
   const [lockOn, setLockOn] = useState(false)
   const [locked, setLocked] = useState(false)
-  const [away, setAway] = useState(false) // iPhone: not in front, so covered, lock or no lock
+  const [away, setAway] = useState(false) // not in front, so covered, lock or no lock
   const [unlocking, setUnlocking] = useState(false)
   const lockOnRef = useRef(false)
   const lockedRef = useRef(false)
@@ -650,7 +650,11 @@ export default function Shell () {
     if (!(await canAuthenticate())) return { ok: true, why: '' }
     if (unlockingRef.current) return { ok: false, why: '' }
     unlockingRef.current = true
-    try { return await promptUnlock(message) } finally { unlockingRef.current = false }
+    try {
+      const r = await promptUnlock(message)
+      if (r.ok) leftAt.current = 0 // typing the code may take minutes
+      return r
+    } finally { unlockingRef.current = false }
   }
   const deliverLatePick = () => {
     if (!latePick.current || !webViewLoaded.current || lockedRef.current) return
@@ -679,7 +683,7 @@ export default function Shell () {
       unlockingRef.current = true; setUnlocking(true)
       try {
         const r = await promptUnlock()
-        if (!cancelled && r.ok) { setNeedsAuth(false); setLockedState(false) }
+        if (!cancelled && r.ok) { leftAt.current = 0; setNeedsAuth(false); setLockedState(false) }
       } finally {
         unlockingRef.current = false
         if (!cancelled) setUnlocking(false)
@@ -701,7 +705,7 @@ export default function Shell () {
         setNeedsAuth(false); setLockedState(false)
         return
       }
-      if ((await promptUnlock()).ok) { setNeedsAuth(false); setLockedState(false) }
+      if ((await promptUnlock()).ok) { leftAt.current = 0; setNeedsAuth(false); setLockedState(false) }
     } finally { unlockingRef.current = false; setUnlocking(false) }
   }
 
@@ -782,6 +786,33 @@ export default function Shell () {
   // Predictions drift as the user logs; re-arm on every foreground so the
   // scheduled reminders track the latest projection (never prompts).
   useEffect(() => {
+    // App lock and cover, both platforms. The cover goes up the INSTANT the app stops
+    // being frontmost, not on the way back, because the app switcher shows what is on
+    // the screen right then - waiting would put the cycle in the switcher for anyone
+    // thumbing through it.
+    const onFront = (front: boolean) => {
+      setAway(!front)
+      if (!lockOnRef.current) return
+      if (!front) {
+        if (leftAt.current === 0) leftAt.current = Date.now()
+        setLockedState(true)
+        return
+      }
+      const awayMs = leftAt.current ? Date.now() - leftAt.current : 0
+      leftAt.current = 0
+      // Under the grace period this was a share sheet or a photo picker, not
+      // the person putting the phone down. Drop the cover only if already
+      // authenticated; otherwise keep LockCover up until they unlock.
+      if (awayMs >= LOCK_GRACE_MS) {
+        setNeedsAuth(true)
+        tryUnlock()
+      } else if (!needsAuthRef.current) {
+        setLockedState(false)
+      }
+    }
+    // Android does not say so in AppState when the app switcher opens
+    // (plugins/with-android-no-recents-picture.js).
+    const frontSub = DeviceEventEmitter.addListener('pearpetal:front', onFront)
     const sub = AppState.addEventListener('change', (s) => {
       // Before init the boot path does this itself, once init has answered.
       if (s === 'active' && _initDone) syncNotifications({ request: false }).catch(() => {})
@@ -796,30 +827,7 @@ export default function Shell () {
         _awayAt = 0
         if (_initDone) callRaw('app:foreground', { bgMs, platform: Platform.OS }).catch(() => {})
       }
-      // On Android the switcher has no picture (plugins/with-android-no-recents-picture.js).
-      if (Platform.OS === 'ios') setAway(s !== 'active')
-      // App lock, both platforms. The cover goes up the INSTANT the app stops
-      // being frontmost, not on the way back, because the screenshot the OS takes
-      // for the app switcher is taken right about here - waiting would put the
-      // cycle in the switcher for anyone thumbing through it.
-      if (lockOnRef.current) {
-        if (s === 'background' || s === 'inactive') {
-          if (leftAt.current === 0) leftAt.current = Date.now()
-          setLockedState(true)
-        } else if (s === 'active') {
-          const awayMs = leftAt.current ? Date.now() - leftAt.current : 0
-          leftAt.current = 0
-          // Under the grace period this was a share sheet or a photo picker, not
-          // the person putting the phone down. Drop the cover only if already
-          // authenticated; otherwise keep LockCover up until they unlock.
-          if (awayMs >= LOCK_GRACE_MS) {
-            setNeedsAuth(true)
-            tryUnlock()
-          } else if (!needsAuthRef.current) {
-            setLockedState(false)
-          }
-        }
-      }
+      onFront(s === 'active')
       if (Platform.OS !== 'android') return
       if (s === 'background' || s === 'inactive') {
         // 'inactive' can precede 'background', so keep the FIRST timestamp.
@@ -835,7 +843,7 @@ export default function Shell () {
         }
       }
     })
-    return () => sub.remove()
+    return () => { sub.remove(); frontSub.remove() }
   }, [])
 
   useEffect(() => {
@@ -1115,7 +1123,9 @@ export default function Shell () {
   return (
     <View style={{ flex: 1 }}>
       <StatusBar barStyle={shellTheme === 'light' ? 'dark-content' : 'light-content'} translucent backgroundColor='transparent' />
-      <View style={{ flex: 1 }} pointerEvents={covered ? 'none' : 'auto'} importantForAccessibility={covered ? 'no-hide-descendants' : 'auto'} accessibilityElementsHidden={covered}>
+      {/* collapsable false: otherwise React Native moves the WebView to another parent when
+          the cover comes and goes, and the keyboard closes. */}
+      <View collapsable={false} style={{ flex: 1 }} pointerEvents={covered ? 'none' : 'auto'} importantForAccessibility={covered ? 'no-hide-descendants' : 'auto'} accessibilityElementsHidden={covered}>
       <WebView
         key={webViewGen}
         ref={webViewRef}
