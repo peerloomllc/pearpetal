@@ -89,6 +89,10 @@ Choice:
   after about ten seconds, and iPhones sooner.
 - **The app switcher.** On iPhone the app covers itself when it is not in front.
   Android is told to keep no picture (`plugins/with-android-no-recents-picture.js`).
+  Since 2027-01-01 Android covers itself too when its window loses the focus (Android 17
+  sends no other sign), so also behind the notifications and the phone's unlock. Not in
+  split screen and not behind a date or time window. Before Android 10 those cannot be
+  told apart, so there the cover shows behind them.
 - **While locked** the page is hidden as well as covered, for screen readers and
   keyboards.
 Alternatives: a row in the log that announces each device, which older versions would
