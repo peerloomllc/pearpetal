@@ -8,9 +8,10 @@ const os = require('node:os')
 const path = require('node:path')
 const createTestnet = require('@hyperswarm/testnet')
 const { startPeer, waitFor, linkPhones } = require('./fixtures/peerProcess')
+const { addDays, todayIso } = require('../src/prediction')
 
-const iso = (msAgo = 0) => new Date(Date.now() - msAgo).toISOString().slice(0, 10)
 const DAY = 86400000
+const iso = (msAgo = 0) => addDays(todayIso(), -Math.round(msAgo / DAY))
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 // Returns { peers, up(name, env) }: up starts a phone, again after peers[name].stop().
