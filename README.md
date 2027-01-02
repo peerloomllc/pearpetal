@@ -2,7 +2,7 @@
 
 **Private cycle & fertility tracking for Android and iOS.**
 
-PearPetal keeps your menstrual and fertility cycle on your own devices - no accounts, no servers, no cloud. Your full log lives only on the phones you own, and you choose exactly what a partner sees. Your cycle blooms on a signature petal dial: a flower that furls and opens as you move through your cycle.
+PearPetal keeps your menstrual and fertility cycle on your own devices - no accounts, no cloud. Your full log lives only on the phones you own, and you choose exactly what a partner sees. Your cycle blooms on a signature petal dial: a flower that furls and opens as you move through your cycle.
 
 Part of the [PeerLoom](https://peerloomllc.com) suite of account-free, peer-to-peer apps.
 
@@ -29,7 +29,7 @@ Part of the [PeerLoom](https://peerloomllc.com) suite of account-free, peer-to-p
 
 PearPetal uses **peer-to-peer technology** powered by [Hypercore Protocol](https://hypercore-protocol.org) to sync directly between your own devices - and a partner you have shared with.
 
-### No servers
+### No central server
 Most cycle-tracking apps route your most sensitive data through a central server. The app company can read it, sell it, get hacked, get subpoenaed, or shut down. PearPetal has no central server. No server stores your data.
 
 ### The privacy boundary is structural, not a promise
@@ -49,7 +49,7 @@ When your devices - or you and a partner - are online at the same time, whether 
 All sync traffic is encrypted in transit, and every entry is cryptographically signed by the device that wrote it - so a partner's device can never forge entries in your log.
 
 ### Pairing
-You link your own device, or accept a partner's invite, via a one-time link or QR code. The link encodes the cryptographic address - there is no server involved. The new phone asks before it links. Then your other device asks first and both show the same number. Your phone's own unlock comes before the code and a backup. Your other devices tell you when a new one is linked.
+You link your own device, or accept a partner's invite, via a one-time link or QR code. The link encodes the cryptographic address - no server creates or stores it. The new phone asks before it links. Then your other device asks first and both show the same number. Your phone's own unlock comes before the code and a backup. Your other devices tell you when a new one is linked.
 
 ---
 
@@ -85,7 +85,7 @@ PearPetal is for personal tracking. Its predictions are estimates - not medical 
 - **Both devices must be online at the same time** to sync in real time - you can always read and edit your own log offline, and changes replicate the next time devices can reach each other.
 - **Background sync depends on the OS** - iOS pauses apps in the background, so sync happens when someone has the app open.
 - **A newly linked second device** may need an app reopen to finish syncing its first edits; moving to a new phone is best done with an encrypted backup export/import. A phone's own backup or a copy from phone to phone never contains your cycle or your reminders on Android, so link the new phone or import a backup there before you reset the old one.
-- **No web dashboard or desktop client** - PearPetal is mobile-only, because there is no server to back a web view.
+- **No web dashboard or desktop client** - PearPetal is mobile-only, because there is no central server to back a web view.
 
 ---
 

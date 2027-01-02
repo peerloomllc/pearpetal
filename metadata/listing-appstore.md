@@ -16,7 +16,7 @@ PearPetal
 Shown directly under the app name in store search results and the product page.
 
 ```
-Cycle tracking, no servers
+Private period & cycle tracker
 ```
 
 (26 characters)
@@ -31,7 +31,7 @@ Alternates:
 Updatable anytime without a new app review. For launch:
 
 ```
-Track your cycle and fertility in complete privacy. No accounts, no servers, no cloud - your data lives only on your own phone. Share a scoped view with a partner.
+Track your cycle and fertility in complete privacy. No accounts, no cloud - your data lives only on your own phone. Share a scoped view with a partner.
 ```
 
 (161 characters)
@@ -41,7 +41,7 @@ Track your cycle and fertility in complete privacy. No accounts, no servers, no 
 Same content as the Play full description, ASCII-safe. Keeping them aligned avoids drift.
 
 ```
-Track your menstrual cycle and fertility in complete privacy. PearPetal keeps your data on your own phone - no account, no server, no cloud. Not even we can see it.
+Track your menstrual cycle and fertility in complete privacy. PearPetal keeps your data on your own phone - no account, no cloud. Not even we can see it.
 
 Your cycle blooms on a living petal dial: a flower that furls and opens as you move through your cycle, so a glance tells you your phase, your fertile window, and when your next period is due.
 
@@ -122,7 +122,7 @@ Set in **App Information** (separate sidebar item, not Version-specific).
 
 In App Store Connect -> App Privacy. PearPetal collects NO data:
 
-- **Data collection**: "Data Not Collected." There is no server; all cycle data
+- **Data collection**: "Data Not Collected." No server stores your data; all cycle data
   stays on the user's own devices. Nothing is collected, tracked, or linked to the user.
   The optional seeder does not change this: it is off by default, the user picks a seeder
   they run or trust, and it holds only encrypted data. Nothing reaches us.
