@@ -172,11 +172,26 @@ function BottomSheet ({ label, onClose, children, maxWidth = 460, locked = false
   useEffect(() => {
     const vv = window.visualViewport
     if (!vv) return
+    let zoomed = false
+    let settle = null
     // Zoomed in, the part shown is smaller too: leave the sheet as it is.
-    const fit = () => { if (vv.scale < 1.01) setShown(document.documentElement.clientHeight - vv.height > 100 ? { top: vv.offsetTop, height: vv.height } : null) }
+    // On Android, zooming in and back out with the keyboard open can leave the
+    // visual viewport offset stuck under the status bar; scrollIntoView clears it.
+    const fit = () => {
+      if (vv.scale > 1.01) { zoomed = true; clearTimeout(settle); return }
+      if (zoomed) {
+        zoomed = false
+        clearTimeout(settle)
+        settle = setTimeout(() => {
+          document.documentElement.scrollIntoView()
+          setShown(document.documentElement.clientHeight - vv.height > 100 ? { top: vv.offsetTop, height: vv.height } : null)
+        }, 300)
+      }
+      setShown(document.documentElement.clientHeight - vv.height > 100 ? { top: vv.offsetTop, height: vv.height } : null)
+    }
     vv.addEventListener('resize', fit)
     vv.addEventListener('scroll', fit)
-    return () => { vv.removeEventListener('resize', fit); vv.removeEventListener('scroll', fit) }
+    return () => { clearTimeout(settle); vv.removeEventListener('resize', fit); vv.removeEventListener('scroll', fit) }
   }, [])
   // Once more when it stands still: the sheet can still shrink after the first one.
   useEffect(() => {
