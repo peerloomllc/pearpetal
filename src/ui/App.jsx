@@ -1293,7 +1293,8 @@ function PartnerView ({ groupId, onClose, onLeft }) {
   const paused = !!data?.paused && !data.revoked
   // An ended share arrives empty, unless their app is an older one.
   const emptied = !!data?.revoked && phase?.dayOfCycle == null && !predict?.nextPeriodStart
-  const known = phase && !paused && !emptied
+  const noPeriodYet = !paused && !emptied && !!phase && phase.dayOfCycle == null && !predict?.nextPeriodStart
+  const known = phase && !paused && !emptied && !noPeriodYet
   // Fertile days are drawn only when they were sent.
   const noFertile = !predict?.fertileStart
   const partnerPred = known ? {
@@ -1350,7 +1351,7 @@ function PartnerView ({ groupId, onClose, onLeft }) {
           )}
           {!paused && !emptied && <div style={{ ...card, display: 'flex', flexDirection: 'column', gap: spacing.sm }}>
             <div style={{ fontSize: 13, color: colors.text.muted }}>Current phase</div>
-            <div style={{ fontSize: 24, fontWeight: 600, color: colors.primary }}>{phase ? (PHASE_LABEL[phase.phase] || phase.phase) : 'Not shared yet'}</div>
+            <div style={{ fontSize: 24, fontWeight: 600, color: colors.primary }}>{phase ? (noPeriodYet ? 'No period logged yet' : (PHASE_LABEL[phase.phase] || phase.phase || 'Not shared yet')) : 'Not shared yet'}</div>
             {phase?.dayOfCycle != null && <div style={{ color: colors.text.secondary, fontSize: 14 }}>Day {phase.dayOfCycle} of cycle</div>}
           </div>}
           {!data.revoked && (

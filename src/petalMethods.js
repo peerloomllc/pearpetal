@@ -1046,7 +1046,7 @@ async function writeProjectionRows (ctx, groupId, scope, proj, dayRows, shareNot
   // Fertile days are not part of a phase share, and on birth control they are
   // hidden on the owner's own screen too. The phase then goes from follicular to luteal.
   const noFertile = scope === 'phase' || proj.birthControl
-  const phase = noFertile && proj.phase === 'fertile' ? (diffDays(todayIso(), proj.ovulationEst) >= 0 ? 'follicular' : 'luteal') : proj.phase
+  const phase = !proj.known ? null : (noFertile && proj.phase === 'fertile' ? (diffDays(todayIso(), proj.ovulationEst) >= 0 ? 'follicular' : 'luteal') : proj.phase)
   // `tz` (minutes ahead of UTC) lets the partner count days by the owner's clock.
   await putRow(ctx, groupId, phaseKey(), { phase, dayOfCycle: proj.dayOfCycle, tz: -new Date().getTimezoneOffset() })
   if (proj.known) {
