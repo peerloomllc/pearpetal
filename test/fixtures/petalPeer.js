@@ -35,6 +35,7 @@ if (process.env.PETAL_OLD_CAPS === '1') {
 
 const bootstrap = process.env.PETAL_BOOTSTRAP ? JSON.parse(process.env.PETAL_BOOTSTRAP) : undefined
 // Everything this phone holds of one share, for the tests.
+let seeding = null
 const testMethods = {
   'test:rows': async ({ groupId }, ctx) => {
     const base = ctx.bases.get(groupId)
@@ -47,6 +48,17 @@ const testMethods = {
   'test:settled': async (_args, ctx) => {
     const { KNOWN_KEY } = require('../../src/deviceNotice')
     await ctx.localDb.put(KNOWN_KEY, { ...(await ctx.localDb.get(KNOWN_KEY)).value, until: 0 })
+  },
+  'test:startSeeder': async (_args, ctx) => {
+    seeding = require('../../src/seeders').getSeeding(ctx.engine)
+    seeding.start()
+    return { ok: true }
+  },
+  'test:personalCore': async (_args, ctx) => {
+    const dl = await deviceLink.getDeviceLink(ctx.engine)
+    if (!dl?.personalBase) return null
+    await dl.personalBase.update()
+    return { key: dl.personalBase.key.toString('hex'), localKey: dl.personalBase.local.key.toString('hex'), length: dl.personalBase.local.length }
   },
 }
 const engine = createGroupEngine({
@@ -64,6 +76,7 @@ const engine = createGroupEngine({
 engine.start({ read: process.stdin, write: (buf) => process.stdout.write(buf) })
 
 async function shutdown () {
+  if (seeding) { try { await seeding.close() } catch {} }
   try { await engine.close() } catch {}
   process.exit(0)
 }
