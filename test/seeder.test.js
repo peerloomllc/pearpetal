@@ -24,6 +24,8 @@ const petalMethods = require('../src/petalMethods')
 const { mintAddWriter, authorizeWriter } = require('../src/admission')
 const deviceLink = require('../src/deviceLink')
 const seeders = require('../src/seeders')
+const { addDays, todayIso } = require('../src/prediction')
+const { startPeer, linkPhones } = require('./fixtures/peerProcess')
 
 const SEEDER = path.join(__dirname, '..', '..', 'peerloom-seeder', 'src', 'seeder.js')
 const haveSeeder = fs.existsSync(SEEDER) && fs.existsSync(path.join(__dirname, '..', '..', 'peerloom-seeder', 'node_modules', 'blind-peer'))
@@ -224,4 +226,57 @@ test('the private log registers with the seeder, and Stop using takes it off', {
     const due = (await seeder.drops()).find((x) => x.space === personal)?.due
     return due && due > Date.now() + 6 * 86400000
   }, 20000)
+})
+
+test('a linked phone catches up on the private log from the seeder alone', { skip: !haveSeeder && 'no ../peerloom-seeder install here' }, async (t) => {
+  const { createSeeder } = require(SEEDER)
+  const testnet = await createTestnet(3)
+  const bootstrap = JSON.stringify(testnet.bootstrap)
+  const seeder = await createSeeder({ dataDir: tmpDir(), bootstrap: testnet.bootstrap })
+  const dirA = tmpDir()
+  const dirB = tmpDir()
+  let A = startPeer('A', { PETAL_DIR: dirA, PETAL_BOOTSTRAP: bootstrap })
+  let B = startPeer('B', { PETAL_DIR: dirB, PETAL_BOOTSTRAP: bootstrap })
+  t.after(async () => {
+    try { await A.stop() } catch {}
+    try { await B.stop() } catch {}
+    try { await seeder.close() } catch {}
+    await testnet.destroy()
+    cleanup()
+  })
+
+  await A.call('init', {})
+  await B.call('init', {})
+  await A.call('cycle:create', {})
+  await linkPhones(A, B)
+  await A.call('test:startSeeder')
+  await B.call('test:startSeeder')
+
+  const { seederKey } = await A.call('seeder:pair', { link: seeder.openPairing().link })
+  const info0 = await A.call('test:personalCore')
+  await waitFor('the seeder allows the private log', () => seeder.allowedSpaces().includes(info0.key))
+  await waitFor('B sees the seeder in prefs', async () => (await B.call('seeder:list')).some((s) => s.seederKey === seederKey))
+
+  // B goes offline; A logs a day; the seeder holds A's new blocks; A goes offline.
+  await B.stop()
+  const day = addDays(todayIso(), -1)
+  await A.call('day:set', { date: day, flow: 'light', notes: 'seeder-only' })
+  await waitFor('the seeder holds the new private log blocks', async () => {
+    const info = await A.call('test:personalCore')
+    const core = seeder.peer.store.get({ key: b4a.from(info.localKey, 'hex') })
+    await core.ready()
+    const ok = core.contiguousLength >= info.length
+    await core.close()
+    return ok
+  })
+  await A.stop()
+
+  // B returns with A offline and catches up from the seeder alone.
+  B = startPeer('B', { PETAL_DIR: dirB, PETAL_BOOTSTRAP: bootstrap })
+  await B.call('init', {})
+  await B.call('test:startSeeder')
+  await waitFor('B gets the day from the seeder alone', async () => {
+    const row = await B.call('day:get', { date: day })
+    return row?.notes === 'seeder-only'
+  }, 60000)
 })
