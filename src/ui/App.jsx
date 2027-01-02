@@ -508,7 +508,7 @@ function Onboarding ({ onReady, onViewerReady, onStartSetup }) {
         </div>
         <div style={{ textAlign: 'center' }}>
           <Wordmark size={34} />
-          <div style={{ color: colors.text.secondary, marginTop: spacing.sm, lineHeight: 1.5 }}>Your flower furls and blooms across your cycle, so a glance shows your phase. Private tracking - no accounts, no servers. Your data stays on your device.</div>
+          <div style={{ color: colors.text.secondary, marginTop: spacing.sm, lineHeight: 1.5 }}>Your flower furls and blooms across your cycle, so a glance shows your phase. Private tracking - no accounts, no cloud. Your data stays on your device.</div>
         </div>
         <Btn onClick={() => setPhase('chooser')}>Get started</Btn>
       </>,
@@ -4022,13 +4022,13 @@ function AboutScreen ({ onClose }) {
     try { const r = await call('shell:canOpenURL', { url: 'lightning:test' }); detected = !!r?.can } catch {}
     setDonateSheet({ detected })
   }
-  const share = () => { const p = call('shell:share', { title: 'PearPetal', text: 'PearPetal - a private, peer-to-peer cycle tracker. No account, no server.\n\nhttps://peerloomllc.com/pearpetal/' }); if (p && p.catch) p.catch(() => {}) }
+  const share = () => { const p = call('shell:share', { title: 'PearPetal', text: 'PearPetal - a private, peer-to-peer cycle tracker. No account, no cloud.\n\nhttps://peerloomllc.com/pearpetal/' }); if (p && p.catch) p.catch(() => {}) }
   return (
     <div style={{ maxWidth: 460, margin: '0 auto', padding: spacing.xl, paddingTop: screenPadTop, display: 'flex', flexDirection: 'column', gap: spacing.md }}>
       <div style={{ fontSize: 20, fontWeight: 600, textAlign: 'center' }}>About</div>
       <div style={{ textAlign: 'center' }}>
         <Wordmark size={28} />
-        <div style={{ color: colors.text.muted, fontSize: 14, marginTop: spacing.xs }}>Private cycle tracking. No account, no server.</div>
+        <div style={{ color: colors.text.muted, fontSize: 14, marginTop: spacing.xs }}>Private cycle tracking. No account, no cloud.</div>
       </div>
 
       <div style={{ background: colors.surface.input, border: `1px solid ${colors.border}`, borderRadius: radius.lg, padding: spacing.base, color: colors.text.secondary, fontSize: 13, lineHeight: 1.5 }}>
@@ -4036,7 +4036,7 @@ function AboutScreen ({ onClose }) {
       </div>
 
       <AboutSection title='How it works' icon={Info} open={open === 'how'} onToggle={() => toggle('how')}>
-        <AboutText>PearPetal keeps your cycle on your own devices and syncs it peer-to-peer over the Hypercore Protocol - no account, no server, no cloud, no data collection. You choose exactly what a partner sees; your full log and notes never leave your devices.</AboutText>
+        <AboutText>PearPetal keeps your cycle on your own devices and syncs it peer-to-peer over the Hypercore Protocol - no account, no cloud and no data collection. On networks where a direct connection cannot be made, the connection can fall back to the PeerLoom relay, which forwards the encrypted traffic without being able to read it. You choose exactly what a partner sees; your full log and notes never leave your devices.</AboutText>
         <AboutLink onClick={() => openUrl('https://pears.com/')}>Learn about P2P ↗</AboutLink>
       </AboutSection>
 
@@ -4062,7 +4062,7 @@ function AboutScreen ({ onClose }) {
       </AboutSection>
 
       <AboutSection title='Share the app' icon={ShareNetwork} open={open === 'share'} onToggle={() => toggle('share')}>
-        <AboutText>Know someone who'd want a private, serverless cycle tracker? Share PearPetal.</AboutText>
+        <AboutText>Know someone who'd want a private, peer-to-peer cycle tracker? Share PearPetal.</AboutText>
         <AboutLink onClick={share}>Share PearPetal</AboutLink>
       </AboutSection>
 
