@@ -18,6 +18,7 @@ const { applyPetalOp } = require('../../src/petalWire')
 const petalMethods = require('../../src/petalMethods')
 const { mintAddWriter, authorizeWriter } = require('../../src/admission')
 const deviceLink = require('../../src/deviceLink')
+const { createRelaySwarm } = require('../../src/relay')
 
 if (process.env.PETAL_UNENCRYPTED === '1' && deviceLink._setEncryptNewBasesForTest) deviceLink._setEncryptNewBasesForTest(false)
 try {
@@ -51,7 +52,9 @@ const testMethods = {
 const engine = createGroupEngine({
   appId: 'pearpetal',
   corestore: new Corestore(process.env.PETAL_DIR),
-  createSwarm: ({ keyPair }) => new Hyperswarm({ keyPair, ...(bootstrap ? { bootstrap } : {}) }),
+  createSwarm: ({ keyPair }) => bootstrap
+    ? new Hyperswarm({ keyPair, bootstrap })
+    : createRelaySwarm({ keyPair, localDb: engine.localDb }),
   applyOps: applyPetalOp,
   methods: { ...petalMethods, ...testMethods },
   mintAddWriter,
