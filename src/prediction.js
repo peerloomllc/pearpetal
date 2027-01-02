@@ -122,7 +122,6 @@ function projectionFromRows (dayRows, periodRows, opts = {}) {
   const fertilePre = FERTILE_PRE + (uncertain ? 2 : 0)
   const fertilePost = FERTILE_POST + (uncertain ? 1 : 0)
 
-  const anyFlowDays = new Set(dayRows.filter((d) => FLOW_VALUES.has(d.flow)).map((d) => d.date))
   const starts = cycleStarts(dayRows, periodRows)
   if (!starts.length) return { known: false, phase: 'follicular', dayOfCycle: null, confidence: 'none', conditions, uncertain, birthControl }
 
@@ -165,8 +164,9 @@ function projectionFromRows (dayRows, periodRows, opts = {}) {
   // vary more than the log alone shows, so never claim high confidence.
   if (uncertain && confidence === 'high') confidence = 'medium'
 
+  const currentPeriodEnd = bleedEnd(bleeds(dayRows), cycleStart)
   let phase
-  if (anyFlowDays.has(today) || dayOfCycle <= periodLen) phase = 'menstrual'
+  if (dayOfCycle <= periodLen || diffDays(today, currentPeriodEnd) >= 0) phase = 'menstrual'
   else if (late) phase = 'luteal'
   else if (diffDays(fertileStart, today) >= 0 && diffDays(today, fertileEnd) >= 0) phase = 'fertile'
   else if (diffDays(today, ovulationEst) > 0) phase = 'follicular'

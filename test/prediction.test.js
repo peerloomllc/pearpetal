@@ -58,6 +58,16 @@ test('flow today reads as the menstrual phase', () => {
   assert.equal(p.phase, 'menstrual')
 })
 
+test('mid-cycle spotting or bleeding does not show menstrual, while a continuing period does', () => {
+  const base = ['2026-07-01', '2026-07-02', '2026-07-03', '2026-07-04', '2026-07-05'].map((d) => day(d, 'medium'))
+  const spot = projectionFromRows([...base, day('2026-07-12', 'spotting')], [], at('2026-07-12'))
+  assert.equal(spot.phase, 'fertile')
+  const bleed = projectionFromRows([...base, day('2026-07-12', 'light')], [], at('2026-07-12'))
+  assert.equal(bleed.phase, 'fertile')
+  const cont = projectionFromRows([...base, day('2026-07-06', 'light')], [], at('2026-07-06'))
+  assert.equal(cont.phase, 'menstrual')
+})
+
 test('regular history without BBT still reads high confidence', () => {
   const starts = [{ start: '2026-04-01' }, { start: '2026-04-29' }, { start: '2026-05-27' }, { start: '2026-06-24' }]
   const p = projectionFromRows([], starts, at('2026-06-30'))
