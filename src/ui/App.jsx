@@ -806,7 +806,7 @@ function Sharing ({ onClose, onOpenPartner }) {
   const create = async () => {
     if (creating) return
     setCreating(true); setErr('')
-    try { await call('share:create', { scope, notes: scope === 'full' && withNotes }); haptic('success'); setWithNotes(false); await load() } catch (e) { setErr(e.message) } finally { setCreating(false) }
+    try { await call('share:create', { scope, notes: scope === 'full' && withNotes }); haptic('success'); setWithNotes(false); await load() } catch (e) { if (!/not unlocked/.test(e?.message)) setErr(e.message) } finally { setCreating(false) }
   }
   const revoke = async (groupId) => {
     if (busyRevoke) return // guard against a double-fire revoking an already-gone share
@@ -826,7 +826,7 @@ function Sharing ({ onClose, onOpenPartner }) {
   }
   const newLink = async (groupId) => {
     setErr('')
-    try { await call('share:newLink', { groupId }); haptic('success'); await load() } catch (e) { setErr(e.message) }
+    try { await call('share:newLink', { groupId }); haptic('success'); await load() } catch (e) { if (!/not unlocked/.test(e?.message)) setErr(e.message) }
   }
   const setNotes = async (groupId, on) => {
     setErr('')
@@ -838,7 +838,7 @@ function Sharing ({ onClose, onOpenPartner }) {
     if (busyRevoke) return
     setErr('')
     setBusyRevoke(groupId)
-    try { await call('share:remake', { groupId, ...opts }); haptic('success'); setRemakeFor(null); await load() } catch (e) { setErr(e.message) } finally { setBusyRevoke(null) }
+    try { await call('share:remake', { groupId, ...opts }); haptic('success'); setRemakeFor(null); await load() } catch (e) { if (!/not unlocked/.test(e?.message)) setErr(e.message) } finally { setBusyRevoke(null) }
   }
   const remove = async (groupId) => {
     if (busyRevoke) return

@@ -548,6 +548,9 @@ const ASK_FIRST: Record<string, string> = {
   'link:invite': 'Show the code for your other device',
   'recovery:getPhrase': 'Show your recovery phrase',
   'export:data': 'Save a backup',
+  'share:create': 'Share your cycle',
+  'share:remake': 'Share your cycle',
+  'share:newLink': 'Make a new share link',
 }
 
 // How long the shell will wait for the engine before it gives up and shows the

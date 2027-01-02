@@ -60,7 +60,7 @@ const CALL_TIMEOUT_MS = 30_000
 const SLOW_CALLS = new Set([
   'cycle:create', 'link:invite', 'link:join', 'partner:join', 'share:create',
   'export:data', 'import:data', 'health:importFile', 'health:import', 'recovery:getPhrase',
-  'device:remove', 'share:remake',
+  'device:remove', 'share:remake', 'share:newLink',
 ])
 const SLOW_CALL_TIMEOUT_MS = 200_000
 // Not bounded at all: these hand off to a system share sheet, document picker or
