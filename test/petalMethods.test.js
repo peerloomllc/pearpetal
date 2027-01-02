@@ -910,3 +910,14 @@ test('a share can be made again without the notes, and says who needs the new li
   assert.doesNotMatch(JSON.stringify(await sharedRows(engine, made.groupId)), /Private after all/)
   await engine.close()
 })
+
+test('partner:join rejects invalid share codes in plain words', async () => {
+  const { engine, call } = driver()
+  await call('init', {})
+  await call('cycle:create', {})
+  const made = await call('share:create', { scope: 'phase' })
+  for (const bad of ['not-a-code', made.inviteKey.slice(0, 20), 'eyJhIjoxfQ', Buffer.from('null').toString('base64url')]) {
+    await assert.rejects(() => call('partner:join', { inviteKey: bad }), /This share code is not valid\. Ask your partner for a new one\./)
+  }
+  await engine.close()
+})
