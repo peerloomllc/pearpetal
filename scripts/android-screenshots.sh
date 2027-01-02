@@ -25,7 +25,7 @@ MAIN_ACTIVITY="${ANDROID_MAIN_ACTIVITY:-$APP_ID/com.pearpetal.MainActivity}"
 APK_PATH="${APK_PATH:-$REPO_ROOT/android/app/build/outputs/apk/release/app-release.apk}"
 
 OUT_DIR="${OUT_DIR:-$REPO_ROOT/metadata/android/screenshots}"
-SCENES=(1 2 3 4 5 6)
+SCENES=(1 2 3 4 5 6 7)
 APPEARANCES=(light)
 
 # AVDs from ANDROID_SCREENSHOT_AVDS (space-separated, set in scripts/app.conf)

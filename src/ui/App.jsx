@@ -4344,6 +4344,7 @@ export default function App () {
     if (r.partner) setPartnerGroup(r.partner)
     if (r.sheet === 'flower') setFlowerSheet(true)
     if (r.sheet === 'period') setPeriodSheet(true)
+    if (r.sheet === 'day') { if (r.date) setDate(r.date); setDaySheet(true) }
   }, [mode])
 
   // Invite deep link: the shell forwards the opened URL (https://peerloomllc.com/

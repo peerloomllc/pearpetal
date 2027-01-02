@@ -25,7 +25,7 @@ XCODE_WORKSPACE="${XCODE_WORKSPACE:-ios/${APP_NAME}.xcworkspace}"
 XCODE_SCHEME="${XCODE_SCHEME:-$APP_NAME}"
 
 OUT_DIR="${OUT_DIR:-$REPO_ROOT/metadata/ios/screenshots}"
-SCENES=(1 2 3 4 5 6)
+SCENES=(1 2 3 4 5 6 7)
 APPEARANCES=(light)
 
 # Devices from IOS_SCREENSHOT_DEVICES (space-separated "DeviceName|UDID"
