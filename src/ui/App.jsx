@@ -4433,11 +4433,15 @@ export default function App () {
         </>
       )}
       <DaySummaryBar date={date} row={daysByIso[date]} noteShared={notedDates.has(date)} onOpen={() => setDaySheet(true)} />
-      {((!pred?.pregnancy?.active && cycleView === 'calendar') || !days.length) ? null : (
-        <CollapsibleCard title={`Recent days (${days.length})`} open={recentsOpen} onToggle={() => setRecentsOpen((o) => !o)}>
-          <RecentDays days={days} notedDates={notedDates} onPick={setDate} />
-        </CollapsibleCard>
-      )}
+      {(() => {
+        const recentDays = days.filter((d) => d.flow || d.symptoms?.length || d.mood?.length || typeof d.bbt === 'number' || (typeof d.notes === 'string' && d.notes.trim()))
+        if ((!pred?.pregnancy?.active && cycleView === 'calendar') || !recentDays.length) return null
+        return (
+          <CollapsibleCard title={`Recent days (${recentDays.length})`} open={recentsOpen} onToggle={() => setRecentsOpen((o) => !o)}>
+            <RecentDays days={recentDays} notedDates={notedDates} onPick={setDate} />
+          </CollapsibleCard>
+        )
+      })()}
     </div>
   )
 
