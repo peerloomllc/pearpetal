@@ -1286,7 +1286,7 @@ function PartnerView ({ groupId, onClose, onLeft }) {
   // window / ovulation only arrive on fertility/full scope; the dial estimates them
   // when absent. The owner's flower species is a device-local pref (never shared),
   // so the partner dial uses the default.
-  const rawCycleLen = phase ? (phase.dayOfCycle || 1) + (predict?.nextPeriodStart ? isoDiff(today, predict.nextPeriodStart) : 14) : 28
+  const rawCycleLen = phase ? (phase.dayOfCycle || 1) + (predict?.nextPeriodStart ? isoDiff(today, predict.nextPeriodStart) - 1 : 14) : 28
   // Past the expected date with no period logged. Said as a plain date, never as
   // "late": that is for the owner to say.
   const pastExpected = !data?.revoked && !!predict?.nextPeriodStart && predict.nextPeriodStart < today
