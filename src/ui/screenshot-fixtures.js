@@ -18,6 +18,7 @@
 //   4  Partner view (a read-only shared cycle)
 //   5  Flower picker (five species)
 //   6  Cycle settings (profile, goal, appearance, reminders)
+//   7  Daily log sheet (symptoms, mood, waking temperature and note)
 
 const { projectionFromRows, pregnancyProjection } = require('../prediction.js')
 
@@ -56,7 +57,7 @@ const DAYS = [
   { date: '2026-06-28', flow: 'light', symptoms: ['headache'] },
   { date: '2026-06-29', flow: 'spotting', symptoms: [] },
   { date: '2026-07-04', flow: null, symptoms: ['bloating'], mood: ['calm'] },
-  { date: '2026-07-05', flow: null, symptoms: ['cramps', 'tender-breasts'], mood: ['happy'], notes: 'Feeling good today.' },
+  { date: '2026-07-05', flow: null, symptoms: ['cramps', 'tender-breasts'], mood: ['happy'], bbt: 36.5, notes: 'Feeling good today.' },
 ].map((d) => ({ ...d, deleted: false, pubkey: SELF, updatedAt: FROZEN_MS }))
 
 // One consistent prediction, computed by the real pure projection (frozen today).
@@ -90,6 +91,7 @@ const ROUTES = {
   4: { partner: 'demo' },
   5: { sheet: 'flower' },
   6: { screen: 'settings' },
+  7: { sheet: 'day', date: '2026-07-05' },
 }
 
 const P = (v) => Promise.resolve(v)
