@@ -775,7 +775,7 @@ test('a phase share never names the fertile phase; the wider ones do', async () 
     const rows = await sharedRows(engine, phase.groupId)
     assert.equal(rows['phase:current'].phase, name, 'day ' + (back + 1))
     assert.equal(rows['predict:current'].fertileStart ?? null, null)
-    assert.equal(rows['phase:current'].tz, -new Date().getTimezoneOffset())
+    assert.equal(rows['phase:current'].tz, -new Date().getTimezoneOffset() || 0)
     for (const p of await call('period:getAll', {})) await call('period:delete', { start: p.start })
     for (const d of await call('day:getAll', {})) await call('day:delete', { date: d.date })
   }
