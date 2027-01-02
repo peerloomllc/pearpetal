@@ -90,37 +90,70 @@ disable_demo_mode() {
   "$ADB" -s "$serial" shell am broadcast -a com.android.systemui.demo -e command exit >/dev/null 2>&1 || true
 }
 
+STARTED_SERIAL=""
+EMU_PID=""
+cleanup_emu() {
+  if [ -n "$STARTED_SERIAL" ]; then
+    "$ADB" -s "$STARTED_SERIAL" emu kill >/dev/null 2>&1 || true
+    STARTED_SERIAL=""
+  fi
+  if [ -n "$EMU_PID" ]; then
+    wait "$EMU_PID" 2>/dev/null || true
+    EMU_PID=""
+  fi
+}
+trap cleanup_emu EXIT
+
+avd_running() {
+  local want="$1" s name
+  for s in $("$ADB" devices | awk '/^emulator-[0-9]+/ {print $1}'); do
+    name="$("$ADB" -s "$s" emu avd name 2>/dev/null | head -1 | tr -d '\r' || true)"
+    [ "$name" = "$want" ] && return 0
+  done
+  return 1
+}
+
+pick_port() {
+  local existing p
+  existing=$("$ADB" devices | awk '/^emulator-[0-9]+/ {print $1}')
+  for ((p=5574; p<=5620; p+=2)); do
+    grep -qx "emulator-$p" <<<"$existing" || { echo "$p"; return 0; }
+  done
+  return 1
+}
+
 for avd in "${AVDS[@]}"; do
   echo ""
   echo "==> AVD: $avd"
 
-  # Kill any existing emulator instances to avoid AVD-in-use conflicts
-  for s in $("$ADB" devices | awk '/^emulator-[0-9]+/ {print $1}'); do
-    "$ADB" -s "$s" emu kill >/dev/null 2>&1 || true
-  done
-  sleep 3
-  existing_serials=$("$ADB" devices | awk '/^emulator-[0-9]+/ {print $1}')
-  "$EMULATOR" -avd "$avd" -no-snapshot -no-audio -no-boot-anim \
-    -wipe-data -partition-size 4096 \
+  if avd_running "$avd"; then
+    echo "Error: AVD '$avd' is already running; leaving it untouched." >&2
+    exit 1
+  fi
+  PORT="$(pick_port)" || { echo "Error: no free emulator port in 5574-5620" >&2; exit 1; }
+  SERIAL="emulator-$PORT"
+  "$EMULATOR" -avd "$avd" -port "$PORT" -no-snapshot -no-audio -no-boot-anim \
+    -partition-size 4096 \
     -netdelay none -netspeed full >/tmp/emu-$avd.log 2>&1 &
   EMU_PID=$!
+  STARTED_SERIAL="$SERIAL"
 
-  # Find the new serial
-  SERIAL=""
+  # Wait for our serial to appear
+  found=0
   for i in $(seq 1 60); do
     sleep 2
-    current=$("$ADB" devices | awk '/^emulator-[0-9]+/ {print $1}')
-    for s in $current; do
-      if ! grep -qx "$s" <<<"$existing_serials"; then SERIAL="$s"; break; fi
-    done
-    [ -n "$SERIAL" ] && break
+    if "$ADB" devices | awk '/^emulator-[0-9]+/ {print $1}' | grep -qx "$SERIAL"; then
+      found=1; break
+    fi
   done
-  [ -n "$SERIAL" ] || { echo "emulator did not appear" >&2; kill $EMU_PID 2>/dev/null || true; exit 1; }
+  [ "$found" -eq 1 ] || { echo "emulator $SERIAL did not appear" >&2; exit 1; }
   echo "    Serial: $SERIAL"
 
   wait_for_boot "$SERIAL"
   sleep 3
   "$ADB" -s "$SERIAL" install -r "$APK_PATH" >/dev/null
+  # Clear only PearPetal's own data so the rest of the AVD stays intact.
+  "$ADB" -s "$SERIAL" shell pm clear "$APP_ID" >/dev/null 2>&1 || true
   # Pre-grant runtime permissions so the app doesn't show system dialogs
   for perm in \
     android.permission.POST_NOTIFICATIONS \
@@ -183,8 +216,7 @@ for avd in "${AVDS[@]}"; do
 
   "$ADB" -s "$SERIAL" shell am force-stop "$APP_ID" >/dev/null || true
   disable_demo_mode "$SERIAL"
-  "$ADB" -s "$SERIAL" emu kill >/dev/null 2>&1 || true
-  wait $EMU_PID 2>/dev/null || true
+  cleanup_emu
 done
 
 echo ""
