@@ -529,7 +529,7 @@ function Onboarding ({ onReady, onViewerReady, onStartSetup }) {
             <span style={{ position: 'absolute', bottom: -2, right: -2, width: 22, height: 22, borderRadius: '50%', background: colors.primary, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}><Camera size={13} color={colors.text.onPrimary} /></span>
             <input type='file' accept='image/*' style={{ display: 'none' }} onChange={async (e) => { const f = e.target.files?.[0]; if (f) { try { setAvatar(await fileToAvatarDataUrl(f)) } catch {} } }} />
           </label>
-          <input value={name} onChange={(e) => setName(e.target.value)} placeholder='Your name' maxLength={64}
+          <input value={name} onChange={(e) => setName(e.target.value)} placeholder='Your name' aria-label='Your name' maxLength={64}
             style={{ background: colors.surface.input, color: colors.text.primary, border: `1px solid ${colors.edge}`, borderRadius: radius.md, padding: '10px 12px', fontSize: 16, flex: 1, minWidth: 0 }} />
         </div>
         <Btn onClick={saveProfile} disabled={busy} style={{ opacity: busy ? 0.6 : 1 }}>{busy ? 'Starting…' : 'Continue'}</Btn>
@@ -556,7 +556,7 @@ function Onboarding ({ onReady, onViewerReady, onStartSetup }) {
           <div style={{ color: colors.text.secondary, fontSize: 14 }}>
             Paste the share code your partner gave you. You'll see only what they chose to share.
           </div>
-          <textarea value={code} onChange={(e) => setCode(e.target.value)} placeholder='Paste code' rows={3}
+          <textarea value={code} onChange={(e) => setCode(e.target.value)} placeholder='Paste code' aria-label='Partner share code' rows={3}
             style={{ background: colors.surface.input, color: colors.text.primary, border: `1px solid ${colors.edge}`, borderRadius: radius.lg, padding: spacing.md, resize: 'none' }} />
           <div style={{ display: 'flex', gap: spacing.sm }}>
             <Btn onClick={submit} disabled={busy} style={{ flex: 1, opacity: busy ? 0.6 : 1 }}>{busy ? 'Connecting…' : 'View their cycle'}</Btn>
@@ -570,7 +570,7 @@ function Onboarding ({ onReady, onViewerReady, onStartSetup }) {
           <div style={{ color: colors.text.secondary, fontSize: 14 }}>
             On your other device: PearPetal → Settings → Your devices → Show the code. Scan the QR it shows, or paste its link here. Your full cycle then lives on both devices.
           </div>
-          <textarea value={code} onChange={(e) => setCode(e.target.value)} placeholder='Paste device link' rows={3}
+          <textarea value={code} onChange={(e) => setCode(e.target.value)} placeholder='Paste device link' aria-label='Device link' rows={3}
             style={{ background: colors.surface.input, color: colors.text.primary, border: `1px solid ${colors.edge}`, borderRadius: radius.lg, padding: spacing.md, resize: 'none' }} />
           <div style={{ display: 'flex', gap: spacing.sm }}>
             <Btn onClick={submit} disabled={busy} style={{ flex: 1, opacity: busy ? 0.6 : 1 }}>{busy ? 'Linking…' : 'Link this device'}</Btn>
@@ -707,7 +707,7 @@ function SetupWizard ({ onDone }) {
       <>
         {title('When did your last period start?', 'Pick the first day of your most recent period so your dial starts out accurate. Not sure? Skip it - PearPetal learns as you log.')}
         <div style={{ ...card }}>
-          <input type='date' value={periodStart} max={todayIso()} onChange={(e) => setPeriodStart(e.target.value)} style={{ ...field, width: '100%', boxSizing: 'border-box', appearance: 'none', minHeight: 44 }} />
+          <input type='date' aria-label='When your last period started' value={periodStart} max={todayIso()} onChange={(e) => setPeriodStart(e.target.value)} style={{ ...field, width: '100%', boxSizing: 'border-box', appearance: 'none', minHeight: 44 }} />
         </div>
         {nextRow(busy ? 'Saving...' : 'Continue', logPeriod, { disabled: busy })}
       </>
@@ -1146,7 +1146,7 @@ function JoinPartnerSheet ({ onClose, onJoined }) {
         <>
           <div style={{ fontSize: 16, fontWeight: 600, textAlign: 'center' }}>View a partner's cycle</div>
           <div style={{ color: colors.text.muted, fontSize: 13, textAlign: 'center' }}>Paste the share code your partner gave you. You'll see only what they chose to share.</div>
-          <textarea value={code} onChange={(e) => setCode(e.target.value)} placeholder='Paste code' rows={3}
+          <textarea value={code} onChange={(e) => setCode(e.target.value)} placeholder='Paste code' aria-label='Partner share code' rows={3}
             style={{ background: colors.surface.input, color: colors.text.primary, border: `1px solid ${colors.edge}`, borderRadius: radius.lg, padding: spacing.md, resize: 'none' }} />
           {err && <Popup title='That did not work' text={err} error onClose={() => setErr('')} />}
           <div style={{ display: 'flex', gap: spacing.sm }}>
@@ -2219,7 +2219,7 @@ function ProfileCard () {
           {profile.avatar && <button onClick={clearPhoto} style={{ marginTop: spacing.sm, background: colors.surface.input, border: `1px solid ${colors.border}`, color: colors.text.secondary, fontSize: 12, padding: '4px 12px', borderRadius: radius.full, lineHeight: 1.2, cursor: 'pointer' }}>Remove</button>}
         </div>
         <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: spacing.xs }}>
-          <input value={name} onChange={(e) => setName(e.target.value)} onFocus={() => { editingName.current = true }} onBlur={() => { editingName.current = false; saveName() }} placeholder='Your name' maxLength={64}
+          <input value={name} onChange={(e) => setName(e.target.value)} onFocus={() => { editingName.current = true }} onBlur={() => { editingName.current = false; saveName() }} placeholder='Your name' aria-label='Your name' maxLength={64}
             style={{ background: colors.surface.input, color: colors.text.primary, border: `1px solid ${colors.edge}`, borderRadius: radius.md, padding: `8px 10px`, fontSize: 16 }} />
           <span style={{ color: colors.text.muted, fontSize: 12 }}>Shown to partners you share with. Otherwise stays on your devices.</span>
         </div>
