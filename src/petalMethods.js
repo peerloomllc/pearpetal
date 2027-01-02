@@ -2445,6 +2445,11 @@ const methods = {
     // mutually discoverable).
     const key = inviteKey.trim()
     if (shareInvites.isNewLink(key)) return joinByLink(ctx, key)
+    let p
+    try { p = JSON.parse(b4a.toString(b4a.from(key.replace(/-/g, '+').replace(/_/g, '/'), 'base64'), 'utf8')) } catch {}
+    if (!p || typeof p !== 'object' || !['groupId', 'groupKey', 'encryptionKey', 'bootstrap'].every((k) => typeof p[k] === 'string' && p[k])) {
+      throw new Error('This share code is not valid. Ask your partner for a new one.')
+    }
     const before = new Map((await membershipsByKind(ctx, 'shared-in')).map((x) => [x.groupId, x]))
     const r = await ctx.joinGroup({ inviteKey: key, announce: false })
     await followShare(ctx, r.groupId, before.get(r.groupId))
