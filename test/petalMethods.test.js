@@ -921,3 +921,15 @@ test('partner:join rejects invalid share codes in plain words', async () => {
   }
   await engine.close()
 })
+
+test('a share with no period logged sends no phase name instead of follicular', async () => {
+  const { engine, call } = driver()
+  await call('init', {})
+  await call('cycle:create', {})
+  const { groupId } = await call('share:create', { scope: 'phase' })
+  const rows = await sharedRows(engine, groupId)
+  assert.equal(rows['phase:current'].phase, null)
+  assert.equal(rows['phase:current'].dayOfCycle, null)
+  assert.equal(rows['predict:current'] ?? null, null)
+  await engine.close()
+})
